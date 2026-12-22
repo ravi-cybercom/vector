@@ -34,7 +34,7 @@ export function parseHex(h) {
 }
 
 /** Marks pixels that sit inside an evenly coloured area. Anti-aliased edge pixels are not flat. */
-export function flatMask(data, w, h, limit = 22) {
+export function flatMask(data, w, h, limit = 22, share = 0.72) {
   const out = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -53,7 +53,7 @@ export function flatMask(data, w, h, limit = 22) {
               Math.abs(data[o + 2] - data[q + 2]) < limit && Math.abs(data[o + 3] - data[q + 3]) < limit) same++;
         }
       }
-      if (same >= seen * 0.6) out[i] = 1;
+      if (same >= seen * share) out[i] = 1;
     }
   }
   return out;
@@ -125,22 +125,6 @@ export function detectPalette(data, w, h, flat, count = 0, maxAuto = 40) {
     return Math.sqrt(err);
   };
   const strong = solid.length ? solid.slice() : seeds.slice(0, 1);
-  // Colours that only occur in thin strokes: group what the solid colours can't explain,
-  // and start from the group furthest from its background, which is the least diluted.
-  const between = (s, limit) => strong.some((a, i) => labDist(a.lab, s.lab) < 0.05 || strong.some((b, j) => j > i && Math.min(mixError(s, a, b, 1.05), mixError(s, b, a, 1.05)) < limit));
-  const groups = [];
-  for (const s of seeds.filter((q) => !q.solid && !strong.includes(q) && !between(q, 24)).sort((p, q) => q.raw - p.raw)) {
-    const near = groups.find((g) => labDist(g.lab, s.lab) < 0.11);
-    if (near) absorb(near, s); else groups.push(s);
-  }
-  const far = (g) => labDist(g.lab, strong[0].lab);
-  const enough = Math.max(6, Math.min(n * 0.0012, 60 + n * 0.0002));
-  for (const g of groups.filter((q) => q.raw > enough).sort((p, q) => far(q) - far(p))) {
-    if (g.sum) g.c = g.sum.map((v) => Math.round(v / g.w));
-    g.sum = undefined; g.p = pre(g.c); g.lab = toLab(...g.c);
-    if (!between(g, 40)) strong.push(g);
-  }
-
   // Merge the cheapest pair until the target is reached.
   const cost = (p, q) => {
     const d = labDist(p.lab, q.lab);

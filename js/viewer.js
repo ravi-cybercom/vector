@@ -236,18 +236,40 @@ export class Viewer {
   }
 }
 
+/** Canvas paint for a colour: the plain colour or its gradient. */
+function paintOf(c, color) {
+  const g = color.grad;
+  if (!g) return color.hex;
+  const [a, d, x, y] = g.m, p = g.kind === 'linear' ? c.createLinearGradient(g.x1, g.y1, g.x2, g.y2) : c.createRadialGradient(0, 0, 0, 0, 0, 1);
+  for (const [t, hex] of g.stops) p.addColorStop(Math.min(1, Math.max(0, t)), hex);
+  return { p, a, d, x, y };
+}
+
+/** Fills or strokes with a gradient stretched to its place. */
+function draw(c, path, paint, how) {
+  if (typeof paint === 'string') { if (how === 'fill') { c.fillStyle = paint; c.fill(path, 'evenodd'); } else { c.strokeStyle = paint; c.stroke(path); } return; }
+  const { p, a, d, x, y } = paint, back = new Path2D();
+  // Draw in the gradient's own space and undo that space for the outline.
+  back.addPath(path, { a: 1 / a, b: 0, c: 0, d: 1 / d, e: -x / a, f: -y / d });
+  c.save();
+  if (how !== 'fill') c.lineWidth /= Math.sqrt(a * d);
+  c.transform(a, 0, 0, d, x, y);
+  if (how === 'fill') { c.fillStyle = p; c.fill(back, 'evenodd'); } else { c.strokeStyle = p; c.stroke(back); }
+  c.restore();
+}
+
 export function paintScene(c, scene, items, gaps, clip, width) {
   if (gaps.length) {
     c.save();
     if (clip) c.clip(clip);
     c.lineWidth = width.gap; c.lineCap = 'butt';
-    for (const g of gaps) { c.strokeStyle = g.color.hex; c.stroke(g.path); }
+    for (const g of gaps) draw(c, g.path, paintOf(c, g.color), 'stroke');
     c.restore();
   }
   c.lineWidth = width.stroke; c.lineJoin = c.lineCap = 'round';
   for (const it of items) {
     c.globalAlpha = it.color.alpha;
-    if (scene.fill) { c.fillStyle = it.color.hex; c.fill(it.path, 'evenodd'); } else { c.strokeStyle = scene.strokeColor || it.color.hex; c.stroke(it.path); }
+    draw(c, it.path, scene.fill || !scene.strokeColor ? paintOf(c, it.color) : scene.strokeColor, scene.fill ? 'fill' : 'stroke');
   }
   c.globalAlpha = 1;
 }

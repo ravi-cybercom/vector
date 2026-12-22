@@ -410,8 +410,8 @@ function mirror(pts, tol) {
   for (const p of z) {
     const q = flip(p);
     let d = Infinity;
-    for (let j = 0; j < N; j++) {
-      const a = z[j], b = z[(j + 1) % N], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    for (let j = 0; j < n && d > tol; j++) {
+      const a = pts[j], b = pts[(j + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
       d = Math.min(d, hyp(q[0] - a[0] - dx * t, q[1] - a[1] - dy * t));
     }
     if (d > tol) return null;
@@ -421,7 +421,7 @@ function mirror(pts, tol) {
 
 /** Fits half of a mirror-symmetric outline and reflects it, so both sides match exactly. */
 export function fitSymmetric(pts, o) {
-  const m = mirror(pts, o.tol * 0.8);
+  const m = mirror(pts, (o.whole ?? o.tol) * 0.8);
   if (!m) return null;
   const n = pts.length, nx = -Math.sin(m.phi), ny = Math.cos(m.phi), side = (p) => (p[0] - m.cx) * nx + (p[1] - m.cy) * ny;
   const cross = [];

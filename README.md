@@ -20,6 +20,7 @@ To publish it with GitHub Pages, open **Settings → Pages**, choose **Deploy fr
 - Colour map view with brush, fill and dissolve tools, and a finder for lines that may have broken
 - One-click fixes for common problems; side-by-side, slider, overlay, segment and outline views
 - PNG, JPG, GIF, BMP and TIFF output; images up to 12 megapixels; saved preferences
+- Gradients and soft shading written as real linear and radial gradient fills (`js/engine/surfaces.js`)
 - Outlines built from real lines, arcs and long curves (`js/engine/plan.js`), with few points
 - Smooth line art tracing, and a “Black lines only” mode that drops every other colour
 - Shadow removal for photographed or scanned drawings
@@ -36,7 +37,10 @@ To publish it with GitHub Pages, open **Settings → Pages**, choose **Deploy fr
 | Step | File |
 | --- | --- |
 | Find the palette and give every pixel a colour | `js/engine/color.js`, `js/engine/segment.js` |
-| Merge photos and gradients into regions (statistical region merging) | `js/engine/regions.js` |
+| Find where borders run inside edge pixels | `js/engine/mix.js` |
+| Find thin lines and small text, and their true colour | `js/engine/strokes.js` |
+| Fit linear and radial gradients to shaded areas | `js/engine/surfaces.js` |
+| Merge photos into regions (statistical region merging) | `js/engine/regions.js` |
 | Build a graph of shared borders between regions | `js/engine/graph.js` |
 | Fit shapes, lines, arcs and curves | `js/engine/fit.js`, `js/engine/curves.js` |
 | Write files | `js/export/` |
@@ -54,7 +58,7 @@ const blob = await exportFile(result, { format: 'svg' });
 
 ## Limits
 
-Images over 3 megapixels are scaled down first, unless you raise the limit (up to 12) in Preferences. Tracing uses geometry, not a trained model, so photos and gradients become many small shapes of flat colour, and very small or blurry text may need a larger source image.
+Images over 3 megapixels are scaled down first, unless you raise the limit (up to 12) in Preferences. Tracing uses geometry, not a trained model, so photos become many small shapes, and very small or blurry text may need a larger source image.
 
 AI files are PDF based, not the older native Illustrator format.
 

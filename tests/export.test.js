@@ -5,7 +5,7 @@ import { buildScene, outputSize, pathData, DEFAULTS } from '../js/export/scene.j
 import { toSVG } from '../js/export/svg.js';
 import { toEPS, toPDF } from '../js/export/print.js';
 import { toDXF } from '../js/export/dxf.js';
-import { shapesImage } from './helpers.js';
+import { render, shapesImage } from './helpers.js';
 
 const r = vectorize(shapesImage());
 const svg = (o, e) => toSVG(buildScene(r, { format: 'svg', ...o }, e));
@@ -58,4 +58,17 @@ test('no writer emits broken numbers', async () => {
 test('path data stays inside the image', () => {
   const n = pathData(buildScene(r, { format: 'svg', curves: { quad: false, cubic: false, circular: false, elliptical: false } }).groups[0].items.flatMap((i) => i.paths)).match(/-?[\d.]+/g).map(Number);
   assert.ok(Math.min(...n) >= -0.5 && Math.max(...n) <= 160.5);
+});
+
+test('gradients are written into SVG, PDF and EPS, and left out where a colour was changed', async () => {
+  const g = vectorize(render(120, 90, (x, y) => (Math.hypot(x - 60, y - 45) < 35 ? [240 - 2 * x, 60, x * 2] : [255, 255, 255])));
+  const i = g.palette.findIndex((c) => c.grad);
+  assert.ok(i >= 0);
+  const file = toSVG(buildScene(g, { format: 'svg', sizeMode: 'scale', scale: 2 }));
+  assert.match(file, /<linearGradient id="g\d+"[^>]*matrix\(2 0 0 2 0 0\)/);
+  assert.match(file, /fill="url\(#g\d+\)"/);
+  assert.doesNotMatch(toSVG(buildScene(g, { format: 'svg' }, { palette: { [i]: '#123456' } })), /Gradient/);
+  assert.match(toEPS(buildScene(g, { format: 'eps' })), /\/ShadingType 2[\s\S]+makepattern def[\s\S]+setpattern/);
+  assert.match(new TextDecoder('latin1').decode(await toPDF(buildScene(g, { format: 'pdf' }))), /\/PatternType 2/);
+  assert.doesNotMatch(toDXF(buildScene(g, { format: 'dxf' })), /Gradient/);
 });

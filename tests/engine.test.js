@@ -143,3 +143,38 @@ test('rounded outlines become real lines and arcs that join smoothly', () => {
   p.segs.forEach((s, i) => { const [x, y] = i ? [p.segs[i - 1].x, p.segs[i - 1].y] : [p.x, p.y]; if (s.t === 'L') assert.ok(Math.min(Math.abs(s.x - x), Math.abs(s.y - y)) < 1e-6, 'side is exactly straight'); });
   assert.ok(segs.some((s) => s.t === 'A' && Math.abs(s.rx - 42) < 0.4));
 });
+
+test('a two-stop gradient becomes one shape with one gradient', () => {
+  const r = vectorize(render(160, 120, (x, y) => { const t = Math.min(1, Math.max(0, (x + y - 60) / 160)); return x > 20 && x < 140 && y > 20 && y < 100 ? [250 - 200 * t, 80 + 60 * t, 40 + 200 * t] : [255, 255, 255]; }));
+  assert.equal(count(r), 2);
+  const g = r.palette.find((c) => c.grad)?.grad;
+  assert.equal(g?.kind, 'linear');
+  near(Math.abs((g.x2 - g.x1) / (g.y2 - g.y1)), 1, 0.05);
+});
+test('a round glow becomes a radial gradient', () => {
+  const r = vectorize(render(160, 120, (x, y) => { const d = Math.hypot(x - 80, y - 60); return d < 45 ? [255 - 3 * d, 220 - 4 * d, 60] : [255, 255, 255]; }));
+  const g = r.palette.find((c) => c.grad)?.grad;
+  assert.equal(g?.kind, 'radial');
+  near(g.m[2], 80, 1); near(g.m[3], 60, 1);
+});
+test('gradients can be switched off', () => {
+  const r = vectorize(render(120, 90, (x) => [x * 2, 60, 200 - x]), { gradients: false });
+  assert.ok(r.palette.every((c) => !c.grad));
+});
+test('small text keeps its own colour', () => {
+  // Bars 1.2 px wide in slate, next to a solid black block.
+  const r = vectorize(render(160, 60, (x, y) => (y > 40 ? [0, 0, 0] : x > 10 && x < 150 && y > 10 && y < 30 && (x * 1.013) % 9 < 1.3 ? [90, 110, 160] : [255, 255, 255])));
+  const c = r.palette.map((p) => p.hex).find((h) => h !== '#ffffff' && h !== '#000000');
+  assert.ok(c, 'a third colour');
+  const [R, G, B] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  assert.ok(Math.hypot(R - 90, G - 110, B - 160) < 45, c);
+});
+
+test('an enlarged, soft picture is read at its real size and drawn at full size', () => {
+  // Edges five pixels wide, as in a small logo that was blown up.
+  const r = vectorize(render(900, 700, (x, y) => { const t = Math.min(1, Math.max(0, (Math.hypot(x - 450, y - 350) - 247.5) / 5)); return [t * 255, 60 + t * 195, 120 + t * 135]; }, 1));
+  assert.deepEqual([r.width, r.height], [900, 700]);
+  const c = r.chains.find((k) => k.path.prim)?.path.prim;
+  assert.equal(c?.kind, 'circle');
+  near(c.cx, 450, 0.5); near(c.cy, 350, 0.5); near(c.r, 250, 0.7);
+});

@@ -84,7 +84,7 @@
     <h2>Questions</h2>
     <details><summary>Is my image uploaded anywhere?</summary><p>No. The tracing code runs in your browser, and the page has no server that could receive the image.</p></details>
     <details><summary>Does it cost anything?</summary><p>No. There is no account, no watermark and no limit on downloads.</p></details>
-    <details><summary>Which images work best?</summary><p>Logos, icons, stickers, lettering and flat illustrations. Photos and gradients work too: they become many small shapes of flat colour. Raise Detail to get closer to the photo, or lower it for a poster look.</p></details>
+    <details><summary>Which images work best?</summary><p>Logos, icons, stickers, lettering and flat illustrations. Gradients become real gradient fills. Photos work too: they become many small shapes. Raise Detail to get closer to the photo, or lower it for a poster look.</p></details>
     <details><summary>How large can an image be?</summary><p>Up to 30 MB. Images above 3 megapixels are scaled down before tracing. You can raise that to 12 in Preferences, or crop first to keep more detail in one area.</p></details>
     <details><summary>How is transparency handled?</summary><p>See-through areas stay empty in the vector, and partly see-through colours keep their opacity in SVG, PDF and PNG.</p></details>
     <details><summary>Why do I see thin white lines between shapes?</summary><p>Some viewers leave hairline seams where shapes touch. Keep “Fill seams” on in the export options to hide them.</p></details>
@@ -121,6 +121,7 @@
         <label class="row">Image quality<select data-pick="quality"><option value="3">Poor, noisy or blurry</option><option value="2">Fair</option><option value="1">Good</option><option value="0">Perfect, no cleanup</option></select></label>
         <label class="slide" id="inkRow" hidden>Include lighter lines<output></output><input type="range" data-seg="inkLevel" min="20" max="75" step="1"></label>
         <label class="row" id="colorRow">Colours<select id="colorMode"><option value="auto">Automatic</option><option value="unlimited">Unlimited</option><option value="count">Fixed number</option><option value="mine">My own palette</option></select></label>
+        <label class="check" id="gradRow"><input type="checkbox" data-seg="gradients"> Draw smooth shading as gradients</label>
         <label class="slide" id="countRow" hidden>Number of colours<output></output><input type="range" id="count" min="2" max="64" step="1"></label>
         <div id="mine" hidden><label class="row">Suggested palette<select id="suggest"><option value="">Choose a size</option></select></label><ul class="swatches" id="mineList"></ul><div class="btns"><button class="btn" id="mineAdd">Add colour</button><button class="btn" id="minePick" aria-pressed="false">Pick from image</button></div></div>
         <label class="slide">Ignore specks smaller than<output></output><input type="range" data-seg="minArea" min="0" max="100" step="1"></label>

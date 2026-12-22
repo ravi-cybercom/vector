@@ -85,6 +85,7 @@ export function buildScene(result, options = {}, edits = {}) {
     const own = placed.get(r.id);
     if (own !== undefined) return own === null ? null : { hex: own, alpha: 1 };
     let c = result.palette[r.color];
+    if (c.grad && o.format !== 'dxf') { const { m } = c.grad; c = { ...c, id: r.color, grad: { ...c.grad, m: [m[0] * sx, m[1] * sy, m[2] * sx, m[3] * sy] } }; }
     const swap = edits.palette?.[r.color], alpha = edits.alpha?.[r.color];
     if (alpha !== undefined) c = { ...c, alpha };
     if (swap !== undefined) return swap === null ? null : { hex: swap, alpha: alpha ?? (c.alpha || 1) };
@@ -115,7 +116,7 @@ export function buildScene(result, options = {}, edits = {}) {
         });
         if (open) paths.push(loop(h));
       }
-      const key = { color: [c.hex + (o.stacking === 'stacked' ? '-' + r.depth : '')], parent: ['in-' + r.parent], layer: ['layer-' + r.depth] }[o.groupBy];
+      const key = { color: [c.hex + (c.grad ? `-g${c.id}` : '') + (o.stacking === 'stacked' ? '-' + r.depth : '')], parent: ['in-' + r.parent], layer: ['layer-' + r.depth] }[o.groupBy];
       items.push({ paths, color: c, group: key, id: r.id });
     }
   }

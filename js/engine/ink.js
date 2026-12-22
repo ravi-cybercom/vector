@@ -1,5 +1,4 @@
-// Line art: images made of one colour on another. The drawing is kept as a smooth
-// coverage field (0 paper, 1 ink) and its outline is read where the field crosses one half.
+// Line art: images made of one colour on another, read as the share of ink in every pixel.
 
 import { flatMask } from './color.js';
 
@@ -43,41 +42,6 @@ export function twoTone(data, w, h) {
   return patches > 2 + n * 0.0001 ? null : [plain(A), plain(B)];
 }
 
-function blur(src, w, h, sigma) {
-  const r = Math.max(1, Math.ceil(sigma * 2.6)), k = [];
-  let sum = 0;
-  for (let i = -r; i <= r; i++) { const v = Math.exp((-i * i) / (2 * sigma * sigma)); k.push(v); sum += v; }
-  for (let i = 0; i < k.length; i++) k[i] /= sum;
-  const mid = new Float32Array(w * h), out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let s = 0;
-    for (let i = -r; i <= r; i++) s += k[i + r] * src[y * w + Math.min(w - 1, Math.max(0, x + i))];
-    mid[y * w + x] = s;
-  }
-  for (let y = 0; y < h; y++) for (let i = -r; i <= r; i++) {
-    const from = Math.min(h - 1, Math.max(0, y + i)) * w, to = y * w, q = k[i + r];
-    for (let x = 0; x < w; x++) out[to + x] += q * mid[from + x];
-  }
-  return out;
-}
-
-/** 2x enlargement with Catmull-Rom weights. */
-function enlarge(src, w, h) {
-  const K = [[-0.0703125, 0.8671875, 0.2265625, -0.0234375], [-0.0234375, 0.2265625, 0.8671875, -0.0703125]];
-  const W = w * 2, H = h * 2, mid = new Float32Array(W * h), out = new Float32Array(W * H);
-  for (let y = 0; y < h; y++) for (let X = 0; X < W; X++) {
-    const x = X >> 1, odd = X & 1, k = odd ? K[0] : K[1];
-    let s = 0;
-    for (let i = 0; i < 4; i++) s += k[i] * src[y * w + Math.min(w - 1, Math.max(0, x - (odd ? 1 : 2) + i))];
-    mid[y * W + X] = s;
-  }
-  for (let Y = 0; Y < H; Y++) {
-    const y = Y >> 1, odd = Y & 1, k = odd ? K[0] : K[1];
-    for (let i = 0; i < 4; i++) { const f = Math.min(h - 1, Math.max(0, y - (odd ? 1 : 2) + i)) * W; for (let X = 0; X < W; X++) out[Y * W + X] += k[i] * mid[f + X]; }
-  }
-  return out;
-}
-
 /** Strengthens one-pixel lines and gaps, so that evening out the pixel steps does not erase them. */
 function guardThin(t, w, h) {
   const at = (x, y) => t[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))], out = new Float32Array(t.length);
@@ -94,6 +58,16 @@ function guardThin(t, w, h) {
   return out;
 }
 
+/** Brightness on the side of a pixel that faces away from the ink beside it. */
+function away(lum, w, h, i) {
+  const x = i % w, y = (i / w) | 0;
+  let low = lum[i] - 20, dx = 0, dy = 0;
+  for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = x + a, Y = y + b; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const v = lum[Y * w + X] + (a && b ? 10 : 0); if (v < low) { low = v; dx = a; dy = b; } }
+  if (!dx && !dy) return Infinity;
+  const v = lum[Math.min(h - 1, Math.max(0, y - dy * 2)) * w + Math.min(w - 1, Math.max(0, x - dx * 2))];
+  return v >= lum[i] ? v : Infinity;
+}
+
 /** Highest value within r pixels, or lowest with sign -1. */
 function widest(src, w, h, r, sign = 1) {
   const mid = new Float32Array(w * h), out = new Float32Array(w * h);
@@ -106,9 +80,10 @@ function widest(src, w, h, r, sign = 1) {
  * @param {object} o
  *   pair: [paper, ink] colours, or null to take every dark line whatever is around it
  *   level: 0-100, how light a line may be and still count (with pair null)
- *   hard: the source has pixel steps; clean: 0-3 smoothing for noise; scale: 1 or 2
+ *   hard: the source has pixel steps
+ * @returns the share of ink in every pixel
  */
-export function inkField(data, w, h, o) {
+export function inkShare(data, w, h, o) {
   const n = w * h;
   let t = new Float32Array(n);
   if (o.pair) {
@@ -123,17 +98,9 @@ export function inkField(data, w, h, o) {
       // An even area that is not dark is a fill, even right beside something brighter.
       if (flat[i] && lum[i] > 45 + shift * 100) continue;
       // With nothing dark nearby, only narrow lines count: a step between two fills is not ink.
-      const m = Math.min(1, Math.max(0, (65 - dark[i]) / 25)), ground = near[i] * m + filled[i] * (1 - m);
+      const m = Math.min(1, Math.max(0, (65 - dark[i]) / 25)), ground = Math.min(near[i] * m + filled[i] * (1 - m), away(lum, w, h, i));
       t[i] = Math.min(1, Math.max(0, 1 - lum[i] / Math.max(110, ground) + shift));
     }
   }
-  const k = o.scale;
-  if (o.hard) t = guardThin(t, w, h);
-  if (k === 2) { t = enlarge(t, w, h); w *= 2; h *= 2; }
-  t = blur(t, w, h, (o.hard ? 0.95 : [0.4, 0.55, 0.8, 1.1][o.clean ?? 1]) * k);
-  if (o.hard) return t;
-  // Sharpening lifts hairlines and narrow gaps over the halfway mark; straight edges stay put.
-  const wide = blur(t, w, h, 1.6 * k), gain = 1.2;
-  for (let i = 0; i < t.length; i++) t[i] += gain * (t[i] - wide[i]);
-  return t;
+  return o.hard ? guardThin(t, w, h) : t;
 }

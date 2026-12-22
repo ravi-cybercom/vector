@@ -66,10 +66,10 @@ export function trace(base, opts = {}) {
   const list = [...regions.values()].filter((r) => r.outer).map((r) => ({ ...r, outer: r.outer.edges, holes: r.holes.map((h) => h.edges) }));
   list.sort((a, b) => a.depth - b.depth || b.area - a.area);
   return {
-    width: seg.width * k, height: seg.height * k,
-    palette: seg.palette.map((c) => ({ hex: toHex(c), alpha: c[3] < 8 ? 0 : c[3] / 255 })),
+    width: seg.size?.[0] ?? seg.width * k, height: seg.size?.[1] ?? seg.height * k,
+    palette: seg.palette.map((c, i) => ({ hex: toHex(c), alpha: c[3] < 8 ? 0 : c[3] / 255, ...(seg.grads?.[i] && { grad: shade(seg.grads[i]) }) })),
     regions: list, chains, corners,
-    background: findBackground(seg), antialiased: g.antialiased, type: seg.type, unlimited: seg.unlimited, weak: seg.type === 'photo' ? [] : weakSpots(seg),
+    background: findBackground(seg), type: seg.type, unlimited: seg.unlimited, weak: seg.type === 'photo' ? [] : weakSpots(seg),
     stats: {
       shapes: chains.filter((c) => c.path.prim).length,
       symmetric: chains.filter((c) => c.path.symmetric).length,
@@ -77,6 +77,8 @@ export function trace(base, opts = {}) {
     map: seg.comp, mapWidth: seg.width, mapHeight: seg.height,
   };
 }
+
+const shade = ({ kind, m, x1, y1, x2, y2, stops }) => ({ kind, m, ...(kind === 'linear' && { x1, y1, x2, y2 }), stops: stops.map(([t, c]) => [t, toHex(c.map((v) => Math.min(255, Math.max(0, v))))]) });
 
 /** The colour that covers most of the image border, and the regions of it that touch the border. */
 function findBackground({ comp, label, width: w, height: h }) {

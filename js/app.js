@@ -19,7 +19,7 @@ const EXPORTS = {
   cut: { drawStyle: 'edges', stacking: 'cutouts', groupBy: 'none', gapFill: false, strokeOverride: true, strokeColor: '#ff0000', strokeWidth: 0.1 },
 };
 const noEdits = () => ({ palette: {}, alpha: {}, regions: [], merges: [], retouch: [], corners: {}, bg: 'keep' });
-const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: prefs.detail, colors: 0, denoise: 1, minArea: null, palette: null, inkLevel: 50 }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
+const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: prefs.detail, colors: 0, denoise: 1, minArea: null, palette: null, inkLevel: 50, gradients: true }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
 
 let source = null; // { bitmap, width, height, name }
 let work = null; // the cropped, size-limited image being traced
@@ -181,10 +181,10 @@ const LABEL = {
 };
 function sync() {
   $('[data-pick=type]').value = st.type; $('[data-pick=detail]').value = st.segment.detail; $('[data-pick=quality]').value = st.segment.denoise;
-  $('#colorMode').value = st.mode; $('#colorRow').hidden = st.type === 'ink'; $('#inkRow').hidden = st.type !== 'ink'; $('#ink').setAttribute('aria-pressed', st.type === 'ink'); $('#countRow').hidden = st.mode !== 'count'; $('#mine').hidden = st.mode !== 'mine';
+  $('#colorMode').value = st.mode; $('#colorRow').hidden = st.type === 'ink'; $('#inkRow').hidden = st.type !== 'ink'; $('#gradRow').hidden = !['auto', 'blended'].includes(st.segment.type) || !['auto', 'unlimited'].includes(st.mode); $('#ink').setAttribute('aria-pressed', st.type === 'ink'); $('#countRow').hidden = st.mode !== 'count'; $('#mine').hidden = st.mode !== 'mine';
   if (st.mode === 'count') { $('#count').value = st.segment.colors; $('#countRow output').textContent = st.segment.colors; }
   if (st.mode === 'mine') drawMine();
-  for (const i of $$('[data-seg]')) { const k = i.dataset.seg, v = st.segment[k]; i.value = v ?? 0; i.previousElementSibling.textContent = LABEL[k](v); }
+  for (const i of $$('[data-seg]')) { const k = i.dataset.seg, v = st.segment[k]; if (i.type === 'checkbox') { i.checked = v; continue; } i.value = v ?? 0; i.previousElementSibling.textContent = LABEL[k](v); }
   $('#retouchClear').disabled = !st.edits.retouch.length;
   for (const i of $$('[data-trace]')) { const k = i.dataset.trace; if (i.type === 'checkbox') i.checked = st.trace[k]; else { i.value = st.trace[k]; i.previousElementSibling.textContent = LABEL[k](st.trace[k]); } }
   $(`[name=bg][value=${st.edits.bg}]`).checked = true;
@@ -319,7 +319,7 @@ function showGuide() {
 }
 $('#guide').onclick = () => { if (!result) return; guide.step = 0; guide.pick = {}; $('#guideBox').showModal(); showGuide(); };
 $('#gBack').onclick = () => { do guide.step--; while (guide.step > 0 && GUIDE[guide.step].when && !GUIDE[guide.step].when(guide.pick)); showGuide(); };
-for (const i of $$('[data-seg]')) i.oninput = () => change((s) => { const k = i.dataset.seg; s.segment[k] = +i.value; reseg(s); }, { tag: i.dataset.seg });
+for (const i of $$('[data-seg]')) i.oninput = () => change((s) => { const k = i.dataset.seg; s.segment[k] = i.type === 'checkbox' ? i.checked : +i.value; reseg(s); }, { tag: i.type === 'checkbox' ? null : i.dataset.seg });
 for (const i of $$('[data-trace]')) i.oninput = () => change((s) => { s.trace[i.dataset.trace] = i.type === 'checkbox' ? i.checked : +i.value; }, { tag: i.type === 'checkbox' ? null : i.dataset.trace });
 
 function setTab(name) {

@@ -1,15 +1,14 @@
 // Boundary graph: every border between two regions is one chain, fitted once
 // and shared, so neighbouring shapes meet exactly.
 import { fitClosed, fitLine, fitOpen, fitShape, fitStar, fitSymmetric } from './fit.js';
-import { premul, project } from './segment.js';
 import { roundCorner } from './curves.js';
 
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 
 export function buildGraph(seg) {
-  const { comp, width: w, height: h, data, label, palette, scale, field } = seg;
+  const { comp, width: w, height: h, label, v1, l2, v2, family } = seg, kin = (l) => family?.[l] ?? l;
   const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? -1 : comp[y * w + x]);
-  const W1 = w + 1, pm = palette.map(premul);
+  const W1 = w + 1;
   // Is there a border leaving vertex (x,y) in direction d? Returns [left, right] pixels.
   const sides = (x, y, d) => d === 0 ? [x, y - 1, x, y] : d === 1 ? [x, y, x - 1, y] : d === 2 ? [x - 1, y, x - 1, y - 1] : [x - 1, y - 1, x, y - 1];
   const open = (x, y, d) => { const s = sides(x, y, d); return at(s[0], s[1]) !== at(s[2], s[3]); };
@@ -22,36 +21,13 @@ export function buildGraph(seg) {
     return true;
   };
 
-  const tval = (x, y, A, B) => {
-    const o = (y * w + x) * 4, t = project(premul([data[o], data[o + 1], data[o + 2], data[o + 3]]), A, B)[0];
-    return t < 0.05 ? 0 : t > 0.95 ? 1 : t;
-  };
-  const K = scale === 2 ? 3 : 2;
-  let shifted = 0, inner = 0;
-  // Border position across one pixel edge, from how blended the pixels beside it are.
+  // Border position between two pixels: where both colours are equally strong.
+  const lead = (i, other) => Math.max(0, v1[i] - (l2[i] >= 0 && kin(l2[i]) === kin(other) ? v2[i] : 0));
   const point = (x, y, d) => {
     const [lx, ly, rx, ry] = sides(x, y, d), mx = x + DX[d] / 2, my = y + DY[d] / 2, a = at(lx, ly), b = at(rx, ry);
     if (a < 0 || b < 0) return [mx, my];
-    if (field && label[a] < 2 && label[b] < 2) {
-      const p = field[ly * w + lx], q = field[ry * w + rx], s = (0.5 - p) / (q - p);
-      if (!(s >= 0 && s <= 1)) return [mx, my];
-      inner++; shifted++;
-      return [mx + (rx - lx) * (s - 0.5), my + (ry - ly) * (s - 0.5)];
-    }
-    const A = pm[label[a]], B = pm[label[b]], nx = rx - lx, ny = ry - ly;
-    const walk = (px, py, dx, dy, id, inv) => {
-      let run = 0;
-      while (run < K * 2 && at(px + dx * run, py + dy * run) === id) run++;
-      const lim = Math.min(K, run / 2);
-      let s = 0;
-      for (let i = 0; i < lim; i++) { const t = tval(px + dx * i, py + dy * i, A, B); s += (inv ? 1 - t : t) * Math.min(1, lim - i); }
-      return s;
-    };
-    let off = walk(rx, ry, nx, ny, b, true) - walk(lx, ly, -nx, -ny, a, false);
-    off = Math.max(-1.2, Math.min(1.2, off));
-    inner++;
-    if (Math.abs(off) > 0.08) shifted++;
-    return [mx + nx * off, my + ny * off];
+    const p = lead(ly * w + lx, label[b]), q = lead(ry * w + rx, label[a]), s = p + q > 1e-6 ? p / (p + q) - 0.5 : 0;
+    return [mx + (rx - lx) * s, my + (ry - ly) * s];
   };
 
   const nodes = new Map(), chains = [];
@@ -114,7 +90,7 @@ export function buildGraph(seg) {
     loop.area = area / 2;
     loops.push(loop);
   }
-  return { chains, nodes: [...nodes.values()], loops, antialiased: inner ? shifted / inner : 0, width: w, height: h };
+  return { chains, nodes: [...nodes.values()], loops, width: w, height: h };
 }
 
 /** Averages neighbouring points: evens out pixel steps and keeps them in order. */
@@ -128,11 +104,15 @@ function relax(raw, loop, times = 1) {
 }
 
 export function fitGraph(g, seg, opts) {
-  const { scale } = seg, w = g.width, h = g.height;
+  const scale = seg.scale * (seg.by ?? 1), w = g.width, h = g.height;
   // Hard-edged art has pixel steps half a pixel deep, so it needs a looser fit.
-  const ink = !!seg.field, hard = seg.type === 'hard', photo = seg.type === 'photo';
-  const base = opts.tolerance ?? 0.3, tol = (hard ? Math.max(base, 0.62) : photo ? Math.max(base, 0.5) : g.antialiased < 0.2 ? Math.max(base, 0.55) : base) * scale;
-  const o = { tol, win: (hard ? 6 : photo ? 5 : 3.6) * scale, reach: (hard ? 5 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false, nodeSkip: 1.4 * scale + 0.4, skip: ink ? 1.7 * scale : 1.6, plan: !photo, keep: ink ? 0.76 : undefined, smooth: (ink ? (hard ? 9 : 3) : photo ? 0 : 2) * scale };
+  const hard = seg.type === 'hard', photo = seg.type === 'photo';
+  const base = opts.tolerance ?? 0.3, fine = !hard && !photo && !seg.rough;
+  const tol = (hard ? Math.max(base, 0.62) : photo ? Math.max(base, 0.5) : fine ? base * 0.45 : base) * scale;
+  const o = {
+    tol, whole: Math.max(tol, base * scale), win: (hard ? 6 : photo ? 5 : fine ? 1.9 : 3.6) * scale, reach: (hard ? 5 : fine ? 1.0 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false,
+    nodeSkip: fine ? 0.9 * scale : 1.4 * scale + 0.4, skip: 0.6 * scale, plan: !photo, keep: 0.76, smooth: (hard ? 9 : photo ? 0 : fine ? 0.7 : 1.5) * scale,
+  };
   // Beside a junction three colours blend, which misplaces points: those are skipped.
 
   // Move each junction to where its borders really meet.
@@ -179,9 +159,9 @@ export function fitGraph(g, seg, opts) {
       c.path = { x: c.a.x, y: c.a.y, segs: [{ t: 'L', x: e[0], y: e[1] }], corners: [], frame: true };
       continue;
     }
-    const pts = relax(c.raw, c.loop, (hard && !ink) || photo ? 4 : 1);
+    const pts = relax(c.raw, c.loop, photo ? 4 : 1);
     if (c.loop) {
-      c.path = (opts.shapes !== false && fitShape(pts, tol)) || null;
+      c.path = (opts.shapes !== false && fitShape(pts, o.whole)) || null;
       if (!c.path) {
         const free = fitClosed(pts, o);
         c.path = (opts.shapes !== false && fitStar(free, tol)) || (opts.symmetry !== false && pts.length > 24 && fitSymmetric(pts, o)) || free;
