@@ -41,8 +41,8 @@ export class Viewer {
 
   fit() {
     if (!this.w || !this.cw) return;
-    const pad = this.pad ?? 28;
-    this.zoom = Math.min((this.cw - pad * 2) / this.w, (this.ch - pad * 2) / this.h);
+    const pad = this.pad ?? 28, cw = this.mode === 'side' ? this.cw / 2 : this.cw;
+    this.zoom = Math.min((cw - pad * 2) / this.w, (this.ch - pad * 2) / this.h);
     if (this.cover) this.zoom = Math.max(this.cw / this.w, this.ch / this.h) * this.cover;
     this.x = (this.cw - this.w * this.zoom) / 2; this.y = (this.ch - this.h * this.zoom) / 2;
     this.fitted = true;
@@ -55,7 +55,10 @@ export class Viewer {
     this.draw();
   }
 
-  toImage(e) { const r = this.canvas.getBoundingClientRect(); return [(e.clientX - r.left - this.x) / this.zoom, (e.clientY - r.top - this.y) / this.zoom]; }
+  /** In side-by-side view each half shows the same place, shifted by a quarter of the width. */
+  shift(px) { return this.mode === 'side' && !this.cropping ? (px < this.cw / 2 ? -this.cw / 4 : this.cw / 4) : 0; }
+
+  toImage(e) { const r = this.canvas.getBoundingClientRect(), px = e.clientX - r.left; return [(px - this.x - this.shift(px)) / this.zoom, (e.clientY - r.top - this.y) / this.zoom]; }
 
   down(e) {
     this.canvas.setPointerCapture(e.pointerId);
@@ -121,17 +124,22 @@ export class Viewer {
     const { ctx: c, cw, ch, zoom: z } = this;
     if (!cw || !this.w) return;
     const d = this.canvas.width / cw;
-    const view = () => c.setTransform(d * z, 0, 0, d * z, d * this.x, d * this.y);
+    const m = this.cropping || !this.items || this.flip ? 'source' : this.mode;
+    let dx = 0;
+    const view = () => c.setTransform(d * z, 0, 0, d * z, d * (this.x + dx), d * this.y);
     c.setTransform(d, 0, 0, d, 0, 0);
     c.clearRect(0, 0, cw, ch);
-    // Checks behind see-through areas.
-    c.save(); c.beginPath(); c.rect(this.x, this.y, this.w * z, this.h * z); c.clip();
-    c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch); c.fillStyle = '#dfe5e0';
-    for (let y = 0; y < ch; y += 10) for (let x = (y / 10) % 2 ? 10 : 0; x < cw; x += 20) c.fillRect(x, y, 10, 10);
-    c.restore();
-    const src = () => { view(); c.imageSmoothingEnabled = z < 1; c.drawImage(this.image, 0, 0, this.w, this.h); };
-    const m = this.cropping || !this.items || this.flip ? 'source' : this.mode;
-    if (m === 'source') src();
+    if (m === 'side') {
+      const q = cw / 4;
+      for (const [x, off, f] of [[0, -q, () => this.source(c, z)], [cw / 2, q, () => this.vector(c, z)]]) {
+        c.save(); c.setTransform(d, 0, 0, d, 0, 0); c.beginPath(); c.rect(x, 0, cw / 2, ch); c.clip();
+        dx = off; this.checks(c, off); view(); f(); c.restore();
+      }
+      c.setTransform(d, 0, 0, d, 0, 0); c.fillStyle = '#17231f'; c.fillRect(cw / 2 - 1, 0, 2, ch);
+    } else this.checks(c, 0);
+    const src = () => { view(); this.source(c, z); };
+    if (m === 'side') { /* Drawn above. */ } else if (m === 'source') src();
+    else if (m === 'overlay') { src(); c.fillStyle = '#ffffff80'; c.fillRect(0, 0, this.w, this.h); this.wires(c, z, true); }
     else if (m === 'split') {
       const s = this.split * cw;
       const side = (x, w, f) => { c.save(); c.setTransform(d, 0, 0, d, 0, 0); c.beginPath(); c.rect(x, 0, w, ch); c.clip(); f(); c.restore(); };
@@ -144,6 +152,7 @@ export class Viewer {
     } else if (m === 'segments') { view(); c.imageSmoothingEnabled = false; c.drawImage(this.segmentImage(), 0, 0, this.w, this.h); }
     else if (m === 'outline') { view(); this.wires(c, z); } else { view(); this.vector(c, z); }
 
+    if (m === 'side') dx = cw / 4;
     if (this.items && !this.cropping && this.selected.size) {
       view();
       for (const id of this.selected) {
@@ -155,7 +164,7 @@ export class Viewer {
     if (this.showCorners && this.result && !this.cropping) {
       c.setTransform(d, 0, 0, d, 0, 0);
       for (const k of this.result.corners) {
-        const x = k.x * z + this.x, y = k.y * z + this.y;
+        const x = k.x * z + this.x + dx, y = k.y * z + this.y;
         if (x < -9 || y < -9 || x > cw + 9 || y > ch + 9) continue;
         c.beginPath(); c.arc(x, y, k.key === this.corner ? 7 : 4.5, 0, 7);
         c.fillStyle = k.r > 0 ? '#d92f6b' : '#fff'; c.fill(); c.lineWidth = 2; c.strokeStyle = k.r > 0 ? '#fff' : '#d92f6b'; c.stroke();
@@ -168,7 +177,7 @@ export class Viewer {
       if (at) { c.lineWidth = 1.5 / z; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(at[0], at[1], this.brush.size / 2, 0, 7); c.stroke(); }
     }
     if (this.mark) {
-      c.setTransform(d, 0, 0, d, 0, 0); c.lineWidth = 3; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(this.mark[0] * z + this.x, this.mark[1] * z + this.y, 26, 0, 7); c.stroke();
+      c.setTransform(d, 0, 0, d, 0, 0); c.lineWidth = 3; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(this.mark[0] * z + this.x + dx, this.mark[1] * z + this.y, 26, 0, 7); c.stroke();
     }
     if (this.cropping && this.crop?.w) {
       const q = this.crop; view();
@@ -198,8 +207,19 @@ export class Viewer {
     if (this.showNodes) this.nodes(c, z);
   }
 
-  wires(c, z) {
-    c.fillStyle = '#fff'; c.fillRect(0, 0, this.w, this.h);
+  /** Checks behind see-through areas. */
+  checks(c, off) {
+    const { cw, ch, zoom: z } = this;
+    c.save(); c.beginPath(); c.rect(this.x + off, this.y, this.w * z, this.h * z); c.clip();
+    c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch); c.fillStyle = '#dfe5e0';
+    for (let y = 0; y < ch; y += 10) for (let x = (y / 10) % 2 ? 10 : 0; x < cw; x += 20) c.fillRect(x, y, 10, 10);
+    c.restore();
+  }
+
+  source(c, z) { c.imageSmoothingEnabled = z < 1; c.drawImage(this.image, 0, 0, this.w, this.h); }
+
+  wires(c, z, clear) {
+    if (!clear) { c.fillStyle = '#fff'; c.fillRect(0, 0, this.w, this.h); }
     c.lineWidth = 1.2 / z; c.strokeStyle = '#17231f';
     for (const it of this.items) c.stroke(it.path);
     this.nodes(c, z);

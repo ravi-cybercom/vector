@@ -2,10 +2,12 @@ import { Viewer } from './viewer.js';
 import { DEFAULTS } from './export/scene.js';
 import { Tracer } from './tracer.js';
 import { zip } from './zip.js';
-import { buildScene, countNodes, exportFile } from './export/index.js';
+import { PIXEL, buildScene, countNodes, exportFile } from './export/index.js';
 
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
-const MAX_BYTES = 30 * 1024 * 1024, MAX_PIXELS = 3_000_000;
+const MAX_BYTES = 30 * 1024 * 1024, PREF_KEY = 'pathloom-preferences';
+const prefs = { detail: 'medium', max: '3', crop: true };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch { /* Storage can be blocked; defaults still work. */ }
 
 const PRESETS = {
   auto: { denoise: 1, colors: 0 }, photo: { denoise: 1, colors: 'unlimited' }, blended: { denoise: 1, colors: 0 }, hard: { denoise: 0, colors: 0 }, scan: { denoise: 2, colors: 2 },
@@ -16,7 +18,7 @@ const EXPORTS = {
   cut: { drawStyle: 'edges', stacking: 'cutouts', groupBy: 'none', gapFill: false, strokeOverride: true, strokeColor: '#ff0000', strokeWidth: 0.1 },
 };
 const noEdits = () => ({ palette: {}, alpha: {}, regions: [], merges: [], retouch: [], corners: {}, bg: 'keep' });
-const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: 'medium', colors: 0, denoise: 1, minArea: null, palette: null }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
+const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: prefs.detail, colors: 0, denoise: 1, minArea: null, palette: null }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
 
 let source = null; // { bitmap, width, height, name }
 let work = null; // the cropped, size-limited image being traced
@@ -38,7 +40,7 @@ let toastTimer;
 function toast(text) { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 6000); }
 
 function pixels(bitmap, sx, sy, sw, sh) {
-  const k = Math.min(1, Math.sqrt(MAX_PIXELS / (sw * sh))), w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  const k = Math.min(1, Math.sqrt((prefs.max * 1e6) / (sw * sh))), w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const x = c.getContext('2d', { willReadFrequently: true });
@@ -62,7 +64,7 @@ async function open(blob, name) {
   setTab('trace'); setView('vector');
   loadWork();
   sync();
-  retrace();
+  if (work.scaled && prefs.crop) { $('#crop').click(); toast(`This image is over ${prefs.max} megapixels. Crop it to keep full detail, or cancel to use a smaller copy.`); } else retrace();
 }
 function loadWork() {
   const c = st.crop || { x: 0, y: 0, w: source.width, h: source.height };
@@ -131,7 +133,7 @@ function refresh() {
   view.setResult(result, ex, edits());
   const n = countNodes(view.scene);
   const extra = [result.stats.shapes && `${result.stats.shapes} exact shape${result.stats.shapes > 1 ? 's' : ''}`, result.stats.symmetric && `${result.stats.symmetric} mirrored`].filter(Boolean).join(', ');
-  $('#status').textContent = `${work.image.width} × ${work.image.height} px${work.scaled ? ' (scaled down to 3 megapixels)' : ''} · ${n.shapes} shapes · ${n.nodes} points${extra ? ` · ${extra}` : ''} · traced in ${(result.ms / 1000).toFixed(1)} s`;
+  $('#status').textContent = `${work.image.width} × ${work.image.height} px${work.scaled ? ` (scaled down to ${prefs.max} megapixels)` : ''} · ${n.shapes} shapes · ${n.nodes} points${extra ? ` · ${extra}` : ''} · traced in ${(result.ms / 1000).toFixed(1)} s`;
   $('#download').disabled = $('#copy').disabled = false;
   drawPalette(); shapeButtons(); sizeNote(); describe();
 }
@@ -236,6 +238,37 @@ function addMine(hex) {
   change((s) => { s.segment.palette.push(asPalette([hex])[0]); reseg(s); });
 }
 $('#mineAdd').onclick = () => { let v = 0; while (st.segment.palette.some((c) => c[0] === v && c[1] === v && c[2] === v)) v += 8; addMine(hexOf([v, v, v])); };
+$('#suggest').append(...Array.from({ length: 11 }, (_, i) => new Option(`${i + 2} colours`, i + 2)));
+$('#suggest').onchange = async (e) => {
+  const n = +e.target.value;
+  e.target.value = '';
+  if (!n) return;
+  // A fixed-number trace of the same image gives the suggestion.
+  change((s) => { s.mode = 'count'; s.segment.colors = n; s.segment.palette = null; reseg(s); });
+  clearTimeout(change.r);
+  await retrace();
+  if (!result || st.mode !== 'count') return;
+  st.mode = 'mine'; st.segment.palette = asPalette(hexes()); st.segment.colors = 0;
+  sync(); retrace();
+};
+const FIX = {
+  missing: (s) => { s.segment.detail = 'high'; s.segment.denoise = 0; s.segment.minArea = 1; s.trace.tolerance = 0.2; },
+  busy: (s) => { const less = { high: 'medium', medium: 'low', low: 'low' }; s.segment.detail = less[s.segment.detail]; s.segment.minArea = Math.min(100, Math.max(20, (s.segment.minArea || 0) * 2)); },
+  spots: (s) => { setType(s, 'blended'); s.segment.denoise = 3; s.segment.minArea = 20; },
+  jagged: (s) => { if (result.type === 'hard') s.trace.tolerance = Math.min(2, Math.max(0.9, s.trace.tolerance + 0.3)); else setType(s, 'hard'); },
+  wobbly: (s) => { s.trace.tolerance = Math.min(2, +(s.trace.tolerance + 0.3).toFixed(2)); },
+  colors: (s) => { s.mode = 'unlimited'; s.segment.colors = 'unlimited'; s.segment.palette = null; },
+  scan: (s) => setType(s, 'scan'),
+};
+for (const b of $$('[data-fix]')) b.onclick = () => { if (!result) return; change((s) => { FIX[b.dataset.fix](s); reseg(s); }); toast('Settings changed. If it looks worse, press Undo.'); };
+for (const i of $$('[data-pref]')) {
+  const k = i.dataset.pref;
+  if (i.type === 'checkbox') i.checked = prefs[k]; else i.value = prefs[k];
+  i.onchange = () => { prefs[k] = i.type === 'checkbox' ? i.checked : i.value; try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { toast('The browser blocked saving. The setting lasts until you close this page.'); } };
+}
+$('#prefs').onclick = () => $('#prefsBox').showModal();
+$('#prefsClose').onclick = () => $('#prefsBox').close();
+$('#prefsBox').onclose = () => { if (source && !view.cropping) { loadWork(); retrace(); } };
 let picking = false;
 const setPicking = (on) => { picking = on; $('#minePick').setAttribute('aria-pressed', on); view.cursor = on ? 'crosshair' : null; if (on) { setView('source'); toast('Click a colour in the image.'); } };
 $('#minePick').onclick = () => setPicking(!picking);
@@ -301,7 +334,7 @@ for (const b of $$('[role=tab]')) {
   b.onclick = () => setTab(b.id.slice(2));
   b.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; const all = $$('[role=tab]'), n = all[(all.indexOf(b) + d + all.length) % all.length]; n.focus(); n.click(); };
 }
-function setView(v) { view.mode = v; for (const b of $$('#views button')) { const on = b.dataset.view === v; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; } view.draw(); }
+function setView(v) { const was = view.mode; view.mode = v; if ((was === 'side') !== (v === 'side') && view.fitted) view.fit(); for (const b of $$('#views button')) { const on = b.dataset.view === v; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; } view.draw(); }
 for (const b of $$('#views button')) {
   b.onclick = () => setView(b.dataset.view);
   b.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; const all = $$('#views button'), n = all[(all.indexOf(b) + d + all.length) % all.length]; n.focus(); n.click(); };
@@ -314,7 +347,7 @@ $('#crop').onclick = () => {
   else if (work.scaled) view.setImage(source.bitmap, source.width, source.height);
   view.cropping = true; view.crop = null; $('#cropBar').hidden = false; view.fit();
 };
-function endCrop() { view.cropping = false; view.crop = null; $('#cropBar').hidden = true; if (view.w !== work.image.width || view.h !== work.image.height) { view.setImage(work.canvas, work.image.width, work.image.height); refresh(); } view.draw(); }
+function endCrop() { view.cropping = false; view.crop = null; $('#cropBar').hidden = true; if (view.w !== work.image.width || view.h !== work.image.height) { view.setImage(work.canvas, work.image.width, work.image.height); refresh(); } view.draw(); if (!result) retrace(); }
 $('#cropCancel').onclick = endCrop;
 $('#cropApply').onclick = () => {
   const c = view.crop;
@@ -471,16 +504,16 @@ function syncExport() {
   $(`[name=format][value=${ex.format}]`).checked = true;
   for (const i of $$('[data-ex]')) i.type === 'checkbox' ? (i.checked = ex[i.dataset.ex]) : (i.value = ex[i.dataset.ex]);
   for (const i of $$('[data-curve]')) i.checked = ex.curves[i.dataset.curve];
-  for (const d of $$('[data-for]')) d.hidden = d.dataset.for !== ex.format;
+  for (const d of $$('[data-for]')) d.hidden = !d.dataset.for.split(' ').includes(ex.format);
   for (const d of $$('[data-size]')) d.hidden = !d.dataset.size.split(' ').includes(ex.sizeMode);
   for (const d of $$('[data-draw]')) d.hidden = !d.dataset.draw.split(' ').includes(ex.drawStyle);
   $('#download').textContent = `Download ${ex.format.toUpperCase()}`; $('#copy').hidden = ex.format !== 'svg';
   if (result) { refresh(); }
 }
 function sizeNote() {
-  const s = buildScene(result, { ...ex, drawStyle: 'edges' }, {}), k = { px: 1, in: ex.dpi, cm: ex.dpi / 2.54, mm: ex.dpi / 25.4 }[ex.unit], p = ex.format === 'png' ? ex.pngScale : 1;
+  const s = buildScene(result, { ...ex, drawStyle: 'edges' }, {}), k = { px: 1, in: ex.dpi, cm: ex.dpi / 2.54, mm: ex.dpi / 25.4 }[ex.unit], pixel = PIXEL.includes(ex.format), p = pixel ? ex.pngScale : 1;
   const f = (v) => +v.toFixed(2);
-  $('#sizeNote').textContent = p > 1 || ex.format === 'png' ? `The PNG will be ${Math.round(s.width * p)} × ${Math.round(s.height * p)} pixels.` : `The file will be ${f(s.width / k)} × ${f(s.height / k)} ${ex.unit}.`;
+  $('#sizeNote').textContent = pixel ? `The image will be ${Math.round(s.width * p)} × ${Math.round(s.height * p)} pixels.` : `The file will be ${f(s.width / k)} × ${f(s.height / k)} ${ex.unit}.`;
 }
 for (const r of $$('[name=format]')) r.onchange = () => { ex.format = r.value; syncExport(); };
 for (const i of $$('[data-ex]')) i.onchange = () => {

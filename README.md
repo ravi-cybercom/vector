@@ -18,6 +18,8 @@ To publish it with GitHub Pages, open **Settings → Pages**, choose **Deploy fr
 - Detects photos, soft-edged art and hard-edged art, and traces each its own way; a guided setup asks instead
 - Automatic, unlimited or fixed colour count, or your own palette; three detail levels; noise cleanup and speck removal
 - Colour map view with brush, fill and dissolve tools, and a finder for lines that may have broken
+- One-click fixes for common problems; side-by-side, slider, overlay, segment and outline views
+- PNG, JPG, GIF, BMP and TIFF output; images up to 12 megapixels; saved preferences
 - Several images at once, saved as one zip
 - Borders placed to a fraction of a pixel using edge blending
 - Recognises circles, ellipses, rounded and rotated rectangles, polygons and stars; evens out mirrored shapes
@@ -48,7 +50,7 @@ const blob = await exportFile(result, { format: 'svg' });
 
 ## Limits
 
-Images over 3 megapixels are scaled down first. Tracing uses geometry, not a trained model, so photos and gradients become many small shapes of flat colour, and very small or blurry text may need a larger source image.
+Images over 3 megapixels are scaled down first, unless you raise the limit (up to 12) in Preferences. Tracing uses geometry, not a trained model, so photos and gradients become many small shapes of flat colour, and very small or blurry text may need a larger source image.
 
 AI files are PDF based, not the older native Illustrator format.
 
