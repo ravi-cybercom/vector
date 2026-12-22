@@ -1,5 +1,6 @@
 // Fits lines, circular arcs, cubic curves and whole shapes to boundary points.
 import { arcThrough, cubicAt, samplePath } from './curves.js';
+import { buildPath, calmPoint, follows } from './plan.js';
 
 const hyp = Math.hypot;
 
@@ -80,7 +81,7 @@ function maxLineError(pts, a, b) {
   return { max: e, mean: -s / (pts.length || 1), nx: -dy, ny: dx, L };
 }
 
-function tryArc(pts, a, b, tol) {
+export function tryArc(pts, a, b, tol) {
   const m = maxLineError(pts, a, b);
   if (pts.length < 5 || m.L < 1) return null;
   const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
@@ -107,7 +108,7 @@ function tryArc(pts, a, b, tol) {
 
 function unit(x, y) { const l = hyp(x, y) || 1; return [x / l, y / l]; }
 
-function endTangent(pts, fromEnd, reach) {
+export function endTangent(pts, fromEnd, reach) {
   const n = pts.length, o = fromEnd ? pts[n - 1] : pts[0];
   let sx = 0, sy = 0;
   for (let k = 1; k < n; k++) {
@@ -119,7 +120,7 @@ function endTangent(pts, fromEnd, reach) {
 }
 
 /** Least-squares cubic with fixed ends and end directions, after Schneider (1990). */
-function fitCubic(pts, t0, t1, tol, reach, out, depth = 0) {
+export function fitCubic(pts, t0, t1, tol, reach, out, depth = 0) {
   const n = pts.length, a = pts[0], b = pts[n - 1], L = hyp(b[0] - a[0], b[1] - a[1]);
   if (n <= 2 || depth > 24) {
     const k = L / 3;
@@ -212,6 +213,12 @@ export function smooth(pts, reach, closed) {
 /** Fits an open run of points: corners first, then the stretches between them. */
 export function fitOpen(pts, o, ta, tb) {
   const cs = findCorners(pts, false, o.win, o.cornerAngle, o.keep);
+  if (o.plan) {
+    const at = [{ i: 0, x: pts[0][0], y: pts[0][1] }, ...cs, { i: pts.length - 1, x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] }];
+    const runs = at.slice(1).map((e, k) => smooth([[at[k].x, at[k].y], ...pts.slice(at[k].i + 1, e.i), [e.x, e.y]], o.smooth));
+    const p = buildPath(runs, o, { ta, tb, skipA: o.nodeSkip, skipB: o.nodeSkip });
+    if (p && follows(p, runs.flat(), o.tol * 2.5)) return p;
+  }
   const path = { x: pts[0][0], y: pts[0][1], segs: [], corners: [] };
   let from = 0, start = pts[0];
   for (let k = 0; k <= cs.length; k++) {
@@ -226,17 +233,25 @@ export function fitClosed(pts, o) {
   const n = pts.length, cs = findCorners(pts, true, o.win, o.cornerAngle, o.keep);
   if (!cs.length) {
     pts = smooth(pts, o.smooth, true);
+    if (o.plan) {
+      const s = calmPoint(pts, o), run = [...pts.slice(s), ...pts.slice(0, s)], m = fitLine([...run.slice(-5), ...run.slice(0, 6)], 0, Math.min(10, 2 * n - 1));
+      const p = buildPath([[...run, run[0]]], o, { loop: true, ta: [m.dx, m.dy], tb: [-m.dx, -m.dy] });
+      if (p && follows(p, pts, o.tol * 2.5)) return p;
+    }
     const wrap = [...pts.slice(-6), ...pts.slice(0, 7)], m = fitLine(wrap, 0, wrap.length - 1);
     const segs = fitPiece([...pts, pts[0]], o.tol, o.reach, [m.dx, m.dy], [-m.dx, -m.dy], false);
     return { x: pts[0][0], y: pts[0][1], segs, corners: [], closed: true };
   }
-  const path = { x: cs[0].x, y: cs[0].y, segs: [], corners: [], closed: true };
-  for (let k = 0; k < cs.length; k++) {
-    const c = cs[k], d = cs[(k + 1) % cs.length], run = [[c.x, c.y]];
-    const stop = k === cs.length - 1 ? d.i + n : d.i;
+  const runs = cs.map((c, k) => {
+    const d = cs[(k + 1) % cs.length], run = [[c.x, c.y]], stop = k === cs.length - 1 ? d.i + n : d.i;
     for (let i = c.i + 1; i < stop; i++) run.push(pts[i % n]);
     run.push([d.x, d.y]);
-    path.segs.push(...fitPiece(smooth(run, o.smooth), o.tol, o.reach, null, null, o.arcs));
+    return smooth(run, o.smooth);
+  });
+  if (o.plan) { const p = buildPath(runs, o, { closed: true }); if (p && follows(p, runs.flat(), o.tol * 2.5)) return p; }
+  const path = { x: cs[0].x, y: cs[0].y, segs: [], corners: [], closed: true };
+  for (let k = 0; k < cs.length; k++) {
+    path.segs.push(...fitPiece(runs[k], o.tol, o.reach, null, null, o.arcs));
     path.corners.push(path.segs.length - 1);
   }
   return path;

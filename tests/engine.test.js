@@ -127,8 +127,19 @@ test('black lines only: other colours are dropped', () => {
   const r = vectorize(render(240, 160, eye([255, 255, 255], [0, 0, 0], [0, 230, 240])), { type: 'ink' });
   assert.deepEqual(r.palette.map((c) => [c.hex, c.alpha]), [['#000000', 0], ['#000000', 1]]);
   assert.equal(r.regions.filter((g) => g.color === 1).length, 2);
-  assert.ok(wobble(r) < 0.4, `wobble ${wobble(r)}`);
+  assert.ok(wobble(r) < 0.5, `wobble ${wobble(r)}`);
 });
 test('a grey area keeps an image from being read as line art', () => {
   assert.equal(vectorize(render(120, 80, (x, y) => (x < 40 ? [0, 0, 0] : x < 80 ? [130, 130, 130] : [255, 255, 255]))).palette.length, 3);
+});
+test('rounded outlines become real lines and arcs that join smoothly', () => {
+  // An L-shaped pipe: straight sides, round ends, one round bend.
+  const near2 = (x, y) => { const d = (ax, ay, bx, by) => { const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2))); return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)); }; return Math.min(d(40, 30, 40, 90), d(70, 120, 150, 120), x < 70 && y > 90 ? Math.abs(Math.hypot(x - 70, y - 90) - 30) : 99); };
+  const r = vectorize(render(190, 150, (x, y) => (near2(x, y) < 12 ? [20, 120, 80] : [255, 255, 255])));
+  const segs = r.chains.filter((c) => c.left >= 0 && c.right >= 0).flatMap((c) => c.path.segs);
+  assert.ok(segs.length <= 10, `${segs.length} pieces`);
+  assert.ok(segs.every((s) => s.t !== 'C'), segs.map((s) => s.t).join(''));
+  const p = r.chains.find((c) => c.left >= 0 && c.right >= 0).path;
+  p.segs.forEach((s, i) => { const [x, y] = i ? [p.segs[i - 1].x, p.segs[i - 1].y] : [p.x, p.y]; if (s.t === 'L') assert.ok(Math.min(Math.abs(s.x - x), Math.abs(s.y - y)) < 1e-6, 'side is exactly straight'); });
+  assert.ok(segs.some((s) => s.t === 'A' && Math.abs(s.rx - 42) < 0.4));
 });

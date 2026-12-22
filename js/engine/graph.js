@@ -132,7 +132,7 @@ export function fitGraph(g, seg, opts) {
   // Hard-edged art has pixel steps half a pixel deep, so it needs a looser fit.
   const ink = !!seg.field, hard = seg.type === 'hard', photo = seg.type === 'photo';
   const base = opts.tolerance ?? 0.3, tol = (hard ? Math.max(base, 0.62) : photo ? Math.max(base, 0.5) : g.antialiased < 0.2 ? Math.max(base, 0.55) : base) * scale;
-  const o = { tol, win: (hard ? 6 : photo ? 5 : 3.6) * scale, reach: (hard ? 5 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false, nodeSkip: 1.4 * scale + 0.4, keep: ink ? 0.76 : undefined, smooth: (ink ? (hard ? 9 : 3) : photo ? 0 : 2) * scale };
+  const o = { tol, win: (hard ? 6 : photo ? 5 : 3.6) * scale, reach: (hard ? 5 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false, nodeSkip: 1.4 * scale + 0.4, skip: ink ? 1.7 * scale : 1.6, plan: !photo, keep: ink ? 0.76 : undefined, smooth: (ink ? (hard ? 9 : 3) : photo ? 0 : 2) * scale };
   // Beside a junction three colours blend, which misplaces points: those are skipped.
 
   // Move each junction to where its borders really meet.
