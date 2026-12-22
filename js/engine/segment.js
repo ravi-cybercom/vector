@@ -224,6 +224,39 @@ function cleanup(data, labels, w, h, palette, minArea) {
 
 const DETAIL = { low: { q: 110, area: 30 }, medium: { q: 900, area: 7 }, high: { q: 5000, area: 3 } };
 
+/** Evens out shadows on photographed or scanned paper by dividing by the paper's own brightness. */
+export function flattenLight(src, w, h) {
+  const B = Math.max(8, Math.round(Math.max(w, h) / 40)), W = Math.ceil(w / B), H = Math.ceil(h / B);
+  const paper = new Float32Array(W * H * 3);
+  for (let by = 0; by < H; by++) for (let bx = 0; bx < W; bx++) {
+    const v = [];
+    for (let y = by * B; y < Math.min(h, (by + 1) * B); y += 2) for (let x = bx * B; x < Math.min(w, (bx + 1) * B); x += 2) { const o = (y * w + x) * 4; v.push([src[o] + src[o + 1] + src[o + 2], o]); }
+    v.sort((a, b) => a[0] - b[0]);
+    const o = v[Math.floor(v.length * 0.8)][1];
+    for (let k = 0; k < 3; k++) paper[(by * W + bx) * 3 + k] = src[o + k];
+  }
+  // Blocks full of ink borrow the paper around them.
+  const lift = paper.slice();
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let k = 0; k < 3; k++) {
+    let m = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = Math.min(W - 1, Math.max(0, x + dx)), Y = Math.min(H - 1, Math.max(0, y + dy)); m = Math.max(m, paper[(Y * W + X) * 3 + k]); }
+    lift[(y * W + x) * 3 + k] = Math.max(paper[(y * W + x) * 3 + k], m * 0.93);
+  }
+  const out = new Uint8ClampedArray(src.length);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(H - 1, Math.max(0, (y + 0.5) / B - 0.5)), y0 = Math.floor(fy), y1 = Math.min(H - 1, y0 + 1), v = fy - y0;
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(W - 1, Math.max(0, (x + 0.5) / B - 0.5)), x0 = Math.floor(fx), x1 = Math.min(W - 1, x0 + 1), u = fx - x0, o = (y * w + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        const p = (lift[(y0 * W + x0) * 3 + k] * (1 - u) + lift[(y0 * W + x1) * 3 + k] * u) * (1 - v) + (lift[(y1 * W + x0) * 3 + k] * (1 - u) + lift[(y1 * W + x1) * 3 + k] * u) * v;
+        out[o + k] = Math.min(255, (src[o + k] / Math.max(24, p)) * 262);
+      }
+      out[o + 3] = src[o + 3];
+    }
+  }
+  return out;
+}
+
 /**
  * Splits an image into regions.
  * @param {{data:Uint8ClampedArray,width:number,height:number}} image
@@ -231,11 +264,13 @@ const DETAIL = { low: { q: 110, area: 30 }, medium: { q: 900, area: 7 }, high: {
  *   type: auto | photo | blended | hard   (hard = no in-between edge pixels)
  *   colors: 0 automatic, 2-256 fixed count, 'unlimited' for one colour per region
  *   palette: [[r,g,b,a?]] to use exactly these colours
+ *   flatten: true evens out shadows on photographed paper
  *   detail: low | medium | high; denoise: 0-3; minArea: smallest region in image pixels
  */
 export function segment(image, opts = {}) {
   let { data, width: w, height: h } = image;
   const n0 = w * h;
+  if (opts.flatten) data = flattenLight(data, w, h);
   let type = opts.type || 'auto', palette = opts.palette?.length ? opts.palette.map((c) => (c.length > 3 ? c : [...c, 255])) : null;
   const detail = DETAIL[opts.detail] || DETAIL.medium;
   if (type === 'auto' && blendShare(data, w, h) < 0.06 && exactPalette(data, n0)) type = 'hard';

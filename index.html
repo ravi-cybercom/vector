@@ -14,7 +14,7 @@
 <header class="bar">
   <a class="brand" href="#" id="home"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 25C5 9 27 23 27 7" fill="none" stroke="currentColor" stroke-width="3"/><rect x="2" y="22" width="7" height="7" class="n"/><rect x="23" y="3" width="7" height="7" class="n"/></svg>Pathloom</a>
   <nav class="site-nav" aria-label="Main"><a href="#formats">Formats</a><a href="#tools">Tools</a><a href="#questions">Questions</a><a href="https://github.com/ravi-cybercom/vector">Source code</a></nav>
-  <div class="edit-nav" hidden><span id="fileName"></span><button id="newImage" class="btn quiet">New image</button></div>
+  <select id="lang" aria-label="Language" translate="no"><option value="en">English</option><option value="hi">हिन्दी</option></select><div class="edit-nav" hidden><span id="fileName" translate="no"></span><button id="newImage" class="btn quiet">New image</button></div>
 </header>
 <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" multiple hidden>
 
@@ -90,7 +90,7 @@
     <details><summary>Why do I see thin white lines between shapes?</summary><p>Some viewers leave hairline seams where shapes touch. Keep “Fill seams” on in the export options to hide them.</p></details>
     <details><summary>Which settings suit a cutting machine?</summary><p>Choose the “Cut or engrave” preset in the export panel. It draws each edge once as a thin line. Use DXF for CAD software, or SVG for most craft cutters.</p></details>
   </section>
-  <footer><span>Pathloom is open source under the MIT licence.</span><a href="https://github.com/ravi-cybercom/vector">Source code</a><a href="https://github.com/ravi-cybercom/vector/archive/HEAD.zip">Download this site (.zip)</a></footer>
+  <footer><span>Pathloom is open source under the MIT licence.</span><a href="https://github.com/ravi-cybercom/vector">Source code</a><a href="https://github.com/ravi-cybercom/vector/issues/new">Report a poor result</a><a href="https://github.com/ravi-cybercom/vector/archive/HEAD.zip">Download this site (.zip)</a></footer>
 </main>
 
 <main id="editor" hidden>
@@ -185,7 +185,7 @@
         </details>
       </div>
     </div>
-    <div class="save"><button class="btn main" id="download" disabled>Download SVG</button><button class="btn" id="copy" disabled>Copy SVG code</button></div>
+    <div class="save"><button class="btn main" id="download" draggable="true" disabled>Download SVG</button><button class="btn" id="copy" disabled>Copy SVG code</button></div>
   </aside>
 </main>
 <dialog id="guideBox"><form method="dialog"><h2 id="gTitle"></h2><p id="gText"></p><div id="gOptions"></div><div class="btns"><button class="btn quiet" value="cancel">Cancel</button><button class="btn" type="button" id="gBack">Back</button></div></form></dialog>

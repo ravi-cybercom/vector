@@ -2,6 +2,7 @@ import { Viewer } from './viewer.js';
 import { DEFAULTS } from './export/scene.js';
 import { Tracer } from './tracer.js';
 import { zip } from './zip.js';
+import { startLanguages } from './i18n.js';
 import { PIXEL, buildScene, countNodes, exportFile } from './export/index.js';
 
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
@@ -193,7 +194,7 @@ function sync() {
 const reseg = (s) => { s.edits = { ...noEdits(), bg: s.edits.bg }; view.selected.clear(); view.corner = null; $('#oneCorner').hidden = true; };
 function setType(s, type) {
   const p = PRESETS[type];
-  s.type = type; s.segment.type = type === 'scan' ? 'blended' : type; s.segment.denoise = p.denoise; s.segment.colors = p.colors; s.segment.palette = null;
+  s.type = type; s.segment.type = type === 'scan' ? 'blended' : type; s.segment.flatten = type === 'scan'; s.segment.denoise = p.denoise; s.segment.colors = p.colors; s.segment.palette = null;
   s.mode = p.colors === 'unlimited' ? 'unlimited' : p.colors ? 'count' : 'auto';
 }
 const hexes = () => result.palette.filter((c) => c.alpha).map((c) => c.hex);
@@ -323,7 +324,7 @@ function setTab(name) {
   tab = name;
   for (const b of $$('[role=tab]')) { const on = b.id === `t-${name}`; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $(`#${b.getAttribute('aria-controls')}`).hidden = !on; }
   if (picking) setPicking(false);
-  view.mark = null; view.showCorners = name === 'corners'; view.cursor = name === 'shapes' || name === 'corners' ? 'pointer' : null;
+  view.mark = null; view.showSpots = name === 'retouch'; view.showCorners = name === 'corners'; view.cursor = name === 'shapes' || name === 'corners' ? 'pointer' : null;
   if (name !== 'shapes') { view.selected.clear(); shapeButtons(); }
   if (name === 'retouch' && view.mode !== 'segments') setView('segments'); else if (name !== 'retouch' && view.mode === 'segments') setView('vector');
   setTool(tool);
@@ -537,10 +538,19 @@ $('#download').onclick = async () => {
     save(await exportFile(result, ex, edits()), `${source.name}.${ex.format}`);
   } catch (e) { toast(e.message); }
 };
+// The button can also be dragged into a folder or another app, in browsers that support it.
+let ready = null;
+$('#download').onpointerenter = async (e) => {
+  if (e.pointerType !== 'mouse' || !result || result.regions.length > 3000) return;
+  const f = ex.format, name = `${source.name}.${f}`;
+  try { const b = await exportFile(result, ex, edits()); if (ready) URL.revokeObjectURL(ready.url); ready = { url: URL.createObjectURL(b), type: b.type, name, f }; } catch { ready = null; }
+};
+$('#download').ondragstart = (e) => { if (!ready || ready.f !== ex.format) return e.preventDefault(); e.dataTransfer.setData('DownloadURL', `${ready.type}:${ready.name.replaceAll(':', '-')}:${ready.url}`); e.dataTransfer.effectAllowed = 'copy'; };
 $('#copy').onclick = async () => {
   try { await navigator.clipboard.writeText(await (await exportFile(result, ex, edits())).text()); toast('SVG code copied.'); } catch { toast('The browser blocked copying. Download the SVG instead.'); }
 };
 
+startLanguages($('#lang'));
 sync(); syncExport();
 
 // The front-page picture is traced live by the same engine.

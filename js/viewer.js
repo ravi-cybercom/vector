@@ -176,6 +176,10 @@ export class Viewer {
       if (s) { c.lineCap = c.lineJoin = 'round'; c.lineWidth = this.brush.size; c.strokeStyle = this.brush.hex || '#ffffffcc'; c.beginPath(); c.moveTo(...s[0]); for (const q of s) c.lineTo(...q); if (s.length === 1) c.lineTo(s[0][0] + 0.01, s[0][1]); c.stroke(); }
       if (at) { c.lineWidth = 1.5 / z; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(at[0], at[1], this.brush.size / 2, 0, 7); c.stroke(); }
     }
+    if (this.showSpots && this.result && !this.cropping) {
+      c.setTransform(d, 0, 0, d, 0, 0); c.lineWidth = 2; c.strokeStyle = '#d92f6b';
+      for (const q of this.result.weak) { c.beginPath(); c.arc(q[0] * z + this.x + dx, q[1] * z + this.y, 9, 0, 7); c.stroke(); }
+    }
     if (this.mark) {
       c.setTransform(d, 0, 0, d, 0, 0); c.lineWidth = 3; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(this.mark[0] * z + this.x + dx, this.mark[1] * z + this.y, 26, 0, 7); c.stroke();
     }

@@ -100,3 +100,8 @@ test('weak spots flag a broken line', () => {
   const r = vectorize(render(80, 40, (x, y) => (y > 18 && y < 22 && x > 5 && x < 75 && !(x > 40 && x < 41) ? [0, 0, 0] : [255, 255, 255]), 1));
   assert.ok(count(r) === 2 || r.weak.length > 0);
 });
+test('a shadow across a photographed drawing is removed', () => {
+  const img = render(240, 160, (x, y) => { const l = 1 - 0.55 * (x / 240), ink = Math.abs(Math.hypot(x - 120, y - 80) - 50) < 2.5; return (ink ? [50, 50, 60] : [235, 230, 220]).map((v) => v * l); }, 3);
+  const r = vectorize(img, { type: 'blended', colors: 2, flatten: true });
+  assert.equal(count(r), 3); // paper, ring, paper inside the ring
+});
