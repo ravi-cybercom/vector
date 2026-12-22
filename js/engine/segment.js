@@ -1,5 +1,6 @@
 // Turns pixels into connected, single-colour regions.
 import { blendShare, detectPalette, exactPalette, flatMask, labDist, paletteMiss, toLab } from './color.js';
+import { inkField, twoTone } from './ink.js';
 import { mergeRegions, regionColors } from './regions.js';
 
 /** Averages each pixel with similar neighbours: removes JPEG noise and keeps edges. */
@@ -261,7 +262,8 @@ export function flattenLight(src, w, h) {
  * Splits an image into regions.
  * @param {{data:Uint8ClampedArray,width:number,height:number}} image
  * @param {object} opts
- *   type: auto | photo | blended | hard   (hard = no in-between edge pixels)
+ *   type: auto | photo | blended | hard | ink   (hard = no in-between edge pixels, ink = only the dark lines, in black)
+ *   inkLevel: 0-100, how light a line may be with type ink
  *   colors: 0 automatic, 2-256 fixed count, 'unlimited' for one colour per region
  *   palette: [[r,g,b,a?]] to use exactly these colours
  *   flatten: true evens out shadows on photographed paper
@@ -274,6 +276,9 @@ export function segment(image, opts = {}) {
   let type = opts.type || 'auto', palette = opts.palette?.length ? opts.palette.map((c) => (c.length > 3 ? c : [...c, 255])) : null;
   const detail = DETAIL[opts.detail] || DETAIL.medium;
   if (type === 'auto' && blendShare(data, w, h) < 0.06 && exactPalette(data, n0)) type = 'hard';
+  const only = type === 'ink', two = !palette && (!opts.colors || opts.colors === 2) && type !== 'photo';
+  const pair = only ? null : palette?.length === 2 ? palette : two ? twoTone(data, w, h) || (opts.colors === 2 && detectPalette(data, w, h, flatMask(data, w, h), 2)) : null;
+  if (only || pair?.length === 2) return lineArt(data, w, h, pair, type, opts);
   let colors = opts.colors || 0, flat;
 
   if (type === 'hard') {
@@ -312,6 +317,25 @@ export function segment(image, opts = {}) {
   return { ...components(labels, w, h), labels, data, width: w, height: h, scale, palette, type, unlimited: loose };
 }
 
+function lineArt(data, w, h, pair, type, opts) {
+  const hard = type === 'hard', clean = opts.denoise ?? 1, scale = w * h <= 1_000_000 ? 2 : 1;
+  if (!hard) for (let i = 0; i < clean; i++) data = denoise(data, w, h, 14 + i * 8);
+  const field = inkField(data, w, h, { pair, hard, clean, scale, level: opts.inkLevel }), palette = pair || [[0, 0, 0, 0], [0, 0, 0, 255]];
+  w *= scale; h *= scale;
+  const labels = new Int32Array(w * h);
+  for (let i = 0; i < labels.length; i++) labels[i] = field[i] > 0.5 ? 1 : 0;
+  // Specks and pinholes take the colour around them.
+  const min = (opts.minArea ?? (pair ? 5 : 12)) * scale * scale, { comp, area } = components(labels, w, h);
+  for (let i = 0; i < labels.length; i++) if (area[comp[i]] < min) { labels[i] ^= 1; field[i] = labels[i]; }
+  const [A, B] = palette.map(premul), out = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < labels.length; i++) {
+    const t = Math.min(1, Math.max(0, field[i])), a = A[3] + (B[3] - A[3]) * t;
+    for (let k = 0; k < 3; k++) out[i * 4 + k] = a ? ((A[k] + (B[k] - A[k]) * t) * 255) / a : 0;
+    out[i * 4 + 3] = a;
+  }
+  return { ...components(labels, w, h), labels, data: out, width: w, height: h, scale, palette, type: type === 'auto' ? 'blended' : type, unlimited: false, field };
+}
+
 /**
  * Applies retouching to a finished segmentation. Coordinates are image pixels.
  * paint: brush stroke in a colour; fill: whole region to a colour;
@@ -319,14 +343,14 @@ export function segment(image, opts = {}) {
  */
 export function retouch(seg, ops) {
   if (!ops?.length) return seg;
-  const { width: w, height: h, scale: k } = seg, labels = seg.labels.slice(), data = seg.data.slice(), palette = seg.palette.slice();
+  const { width: w, height: h, scale: k } = seg, labels = seg.labels.slice(), data = seg.data.slice(), palette = seg.palette.slice(), field = seg.field?.slice();
   const labelOf = (hex) => {
     const c = hex ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) : [0, 0, 0];
     c.push(hex ? 255 : 0);
     const i = palette.findIndex((p) => p.every((v, j) => v === c[j]));
     return i >= 0 ? i : palette.push(c) - 1;
   };
-  const put = (i, l) => { labels[i] = l; data.set(palette[l], i * 4); };
+  const put = (i, l) => { labels[i] = l; data.set(palette[l], i * 4); if (field) field[i] = l === 1 ? 1 : 0; };
   const flood = (x, y) => {
     const s = Math.floor(y * k) * w + Math.floor(x * k), l = labels[s], seen = new Set([s]), out = [s];
     for (let q = 0; q < out.length; q++) for (const j of around(out[q], w, h)) if (labels[j] === l && !seen.has(j)) { seen.add(j); out.push(j); }
@@ -358,23 +382,23 @@ export function retouch(seg, ops) {
       front = next;
     }
   }
-  return { ...seg, ...components(labels, w, h), labels, data, palette };
+  return { ...seg, ...components(labels, w, h), labels, data, palette, field };
 }
 
 const around = (i, w, h) => { const x = i % w, o = []; if (x) o.push(i - 1); if (x < w - 1) o.push(i + 1); if (i >= w) o.push(i - w); if (i < w * (h - 1)) o.push(i + w); return o; };
 
 /** Places where same-coloured regions almost touch: often a thin line that broke. In image pixels. */
-export function weakSpots({ comp, label, width: w, height: h, scale: k }) {
+export function weakSpots({ comp, label, width: w, height: h, scale: k, field }) {
   const cells = new Map(), out = [];
   const check = (i, j, x, y) => {
     if (comp[i] === comp[j] || label[comp[i]] !== label[comp[j]]) return;
     const key = `${Math.floor(x / (8 * k))},${Math.floor(y / (8 * k))}`;
     if (!cells.has(key)) { cells.set(key, 1); out.push([(x + 0.5) / k, (y + 0.5) / k]); }
   };
-  for (let y = 0; y < h - 3; y++) for (let x = 0; x < w - 3; x++) {
+  for (let y = 0; y < h - 5; y++) for (let x = 0; x < w - 5; x++) {
     const i = y * w + x;
     check(i, i + w + 1, x + 0.5, y + 0.5); check(i + 1, i + w, x + 0.5, y + 0.5);
-    for (let d = 2; d <= (k === 2 ? 3 : 2); d++) { check(i, i + d, x + d / 2, y); check(i, i + d * w, x, y + d / 2); }
+    for (let d = 2; d <= (k === 2 ? (field ? 5 : 3) : 2); d++) { check(i, i + d, x + d / 2, y); check(i, i + d * w, x, y + d / 2); }
   }
   return out.slice(0, 400);
 }

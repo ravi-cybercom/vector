@@ -105,3 +105,30 @@ test('a shadow across a photographed drawing is removed', () => {
   const r = vectorize(img, { type: 'blended', colors: 2, flatten: true });
   assert.equal(count(r), 3); // paper, ring, paper inside the ring
 });
+// An eye: thick outline tapering into a hairline, with a pupil.
+const eye = (paper, ink, fill = paper) => (x, y) => {
+  const top = 80 - 50 * Math.sin((Math.PI * (x - 20)) / 200), inside = x > 20 && x < 220;
+  if (Math.hypot(x - 120, y - 85) < 20) return ink;
+  if (inside && y > top - (0.5 + 4 * (x - 20) / 200) && y < top + 0.5) return ink;
+  return y > top && y < 130 && inside ? fill : paper;
+};
+const wobble = (r) => Math.max(...r.chains.flatMap((c) => samplePath(c.path)).filter(([x, y]) => x > 40 && x < 200 && y < 60).map(([x, y]) => {
+  const top = 80 - 50 * Math.sin((Math.PI * (x - 20)) / 200), slope = (50 * Math.PI / 200) * Math.cos((Math.PI * (x - 20)) / 200);
+  return Math.min(Math.abs(y - top - 0.5), Math.abs(y - top + 0.5 + (4 * (x - 20)) / 200)) / Math.hypot(1, slope);
+}));
+test('line art follows its edges closely with few points', () => {
+  const r = vectorize(render(240, 160, eye([255, 255, 255], [0, 0, 0])));
+  assert.equal(r.palette.length, 2); assert.ok(count(r) <= 4, `${count(r)} regions`);
+  assert.ok(wobble(r) < 0.3, `wobble ${wobble(r)}`);
+  const nodes = r.chains.reduce((a, c) => a + c.path.segs.length, 0);
+  assert.ok(nodes < 40, `${nodes} segments`);
+});
+test('black lines only: other colours are dropped', () => {
+  const r = vectorize(render(240, 160, eye([255, 255, 255], [0, 0, 0], [0, 230, 240])), { type: 'ink' });
+  assert.deepEqual(r.palette.map((c) => [c.hex, c.alpha]), [['#000000', 0], ['#000000', 1]]);
+  assert.equal(r.regions.filter((g) => g.color === 1).length, 2);
+  assert.ok(wobble(r) < 0.4, `wobble ${wobble(r)}`);
+});
+test('a grey area keeps an image from being read as line art', () => {
+  assert.equal(vectorize(render(120, 80, (x, y) => (x < 40 ? [0, 0, 0] : x < 80 ? [130, 130, 130] : [255, 255, 255]))).palette.length, 3);
+});

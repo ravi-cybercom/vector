@@ -7,7 +7,7 @@ import { roundCorner } from './curves.js';
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 
 export function buildGraph(seg) {
-  const { comp, width: w, height: h, data, label, palette, scale } = seg;
+  const { comp, width: w, height: h, data, label, palette, scale, field } = seg;
   const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? -1 : comp[y * w + x]);
   const W1 = w + 1, pm = palette.map(premul);
   // Is there a border leaving vertex (x,y) in direction d? Returns [left, right] pixels.
@@ -32,6 +32,12 @@ export function buildGraph(seg) {
   const point = (x, y, d) => {
     const [lx, ly, rx, ry] = sides(x, y, d), mx = x + DX[d] / 2, my = y + DY[d] / 2, a = at(lx, ly), b = at(rx, ry);
     if (a < 0 || b < 0) return [mx, my];
+    if (field && label[a] < 2 && label[b] < 2) {
+      const p = field[ly * w + lx], q = field[ry * w + rx], s = (0.5 - p) / (q - p);
+      if (!(s >= 0 && s <= 1)) return [mx, my];
+      inner++; shifted++;
+      return [mx + (rx - lx) * (s - 0.5), my + (ry - ly) * (s - 0.5)];
+    }
     const A = pm[label[a]], B = pm[label[b]], nx = rx - lx, ny = ry - ly;
     const walk = (px, py, dx, dy, id, inv) => {
       let run = 0;
@@ -124,9 +130,9 @@ function relax(raw, loop, times = 1) {
 export function fitGraph(g, seg, opts) {
   const { scale } = seg, w = g.width, h = g.height;
   // Hard-edged art has pixel steps half a pixel deep, so it needs a looser fit.
-  const hard = seg.type === 'hard', photo = seg.type === 'photo';
+  const ink = !!seg.field, hard = seg.type === 'hard', photo = seg.type === 'photo';
   const base = opts.tolerance ?? 0.3, tol = (hard ? Math.max(base, 0.62) : photo ? Math.max(base, 0.5) : g.antialiased < 0.2 ? Math.max(base, 0.55) : base) * scale;
-  const o = { tol, win: (hard ? 6 : photo ? 5 : 3.6) * scale, reach: (hard ? 5 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false, nodeSkip: 1.4 * scale + 0.4 };
+  const o = { tol, win: (hard ? 6 : photo ? 5 : 3.6) * scale, reach: (hard ? 5 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false, nodeSkip: 1.4 * scale + 0.4, keep: ink ? 0.76 : undefined, smooth: (ink ? (hard ? 9 : 3) : photo ? 0 : 2) * scale };
   // Beside a junction three colours blend, which misplaces points: those are skipped.
 
   // Move each junction to where its borders really meet.
@@ -173,7 +179,7 @@ export function fitGraph(g, seg, opts) {
       c.path = { x: c.a.x, y: c.a.y, segs: [{ t: 'L', x: e[0], y: e[1] }], corners: [], frame: true };
       continue;
     }
-    const pts = relax(c.raw, c.loop, hard || photo ? 4 : 1);
+    const pts = relax(c.raw, c.loop, (hard && !ink) || photo ? 4 : 1);
     if (c.loop) {
       c.path = (opts.shapes !== false && fitShape(pts, tol)) || null;
       if (!c.path) {

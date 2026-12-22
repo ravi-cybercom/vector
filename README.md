@@ -20,6 +20,7 @@ To publish it with GitHub Pages, open **Settings → Pages**, choose **Deploy fr
 - Colour map view with brush, fill and dissolve tools, and a finder for lines that may have broken
 - One-click fixes for common problems; side-by-side, slider, overlay, segment and outline views
 - PNG, JPG, GIF, BMP and TIFF output; images up to 12 megapixels; saved preferences
+- Smooth line art tracing, and a “Black lines only” mode that drops every other colour
 - Shadow removal for photographed or scanned drawings
 - English and Hindi interface (`js/i18n.js`)
 - Several images at once, saved as one zip

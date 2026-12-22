@@ -11,7 +11,7 @@ const prefs = { detail: 'medium', max: '3', crop: true };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch { /* Storage can be blocked; defaults still work. */ }
 
 const PRESETS = {
-  auto: { denoise: 1, colors: 0 }, photo: { denoise: 1, colors: 'unlimited' }, blended: { denoise: 1, colors: 0 }, hard: { denoise: 0, colors: 0 }, scan: { denoise: 2, colors: 2 },
+  auto: { denoise: 1, colors: 0 }, photo: { denoise: 1, colors: 'unlimited' }, blended: { denoise: 1, colors: 0 }, hard: { denoise: 0, colors: 0 }, scan: { denoise: 2, colors: 2 }, ink: { denoise: 1, colors: 0 },
 };
 const EXPORTS = {
   edit: { drawStyle: 'fill', stacking: 'cutouts', groupBy: 'none', gapFill: true, strokeOverride: false, strokeWidth: 1 },
@@ -19,7 +19,7 @@ const EXPORTS = {
   cut: { drawStyle: 'edges', stacking: 'cutouts', groupBy: 'none', gapFill: false, strokeOverride: true, strokeColor: '#ff0000', strokeWidth: 0.1 },
 };
 const noEdits = () => ({ palette: {}, alpha: {}, regions: [], merges: [], retouch: [], corners: {}, bg: 'keep' });
-const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: prefs.detail, colors: 0, denoise: 1, minArea: null, palette: null }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
+const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: prefs.detail, colors: 0, denoise: 1, minArea: null, palette: null, inkLevel: 50 }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
 
 let source = null; // { bitmap, width, height, name }
 let work = null; // the cropped, size-limited image being traced
@@ -175,12 +175,13 @@ addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'o') { view.flip 
 
 // ---- Controls -----------------------------------------------------------
 const LABEL = {
+  inkLevel: (v) => `${v}%`,
   minArea: (v) => (v === null ? 'Automatic' : `${v} px`),
   tolerance: (v) => `${(+v).toFixed(2)} px`, cornerAngle: (v) => `${v}°`, cornerRadius: (v) => (+v ? `${v} px` : 'Off'),
 };
 function sync() {
   $('[data-pick=type]').value = st.type; $('[data-pick=detail]').value = st.segment.detail; $('[data-pick=quality]').value = st.segment.denoise;
-  $('#colorMode').value = st.mode; $('#countRow').hidden = st.mode !== 'count'; $('#mine').hidden = st.mode !== 'mine';
+  $('#colorMode').value = st.mode; $('#colorRow').hidden = st.type === 'ink'; $('#inkRow').hidden = st.type !== 'ink'; $('#ink').setAttribute('aria-pressed', st.type === 'ink'); $('#countRow').hidden = st.mode !== 'count'; $('#mine').hidden = st.mode !== 'mine';
   if (st.mode === 'count') { $('#count').value = st.segment.colors; $('#countRow output').textContent = st.segment.colors; }
   if (st.mode === 'mine') drawMine();
   for (const i of $$('[data-seg]')) { const k = i.dataset.seg, v = st.segment[k]; i.value = v ?? 0; i.previousElementSibling.textContent = LABEL[k](v); }
@@ -211,6 +212,7 @@ function topColors(max) {
 const asPalette = (list) => { const p = list.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))); if (result?.palette.some((c) => !c.alpha)) p.push([0, 0, 0, 0]); return p; };
 const isClear = (c) => c.length > 3 && c[3] === 0, hexOf = (c) => `#${c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 $('[data-pick=type]').onchange = (e) => change((s) => { setType(s, e.target.value); reseg(s); });
+$('#ink').onclick = () => { if (result) change((s) => { setType(s, s.type === 'ink' ? 'auto' : 'ink'); reseg(s); }); };
 $('[data-pick=detail]').onchange = (e) => change((s) => { s.segment.detail = e.target.value; reseg(s); });
 $('[data-pick=quality]').onchange = (e) => change((s) => { s.segment.denoise = +e.target.value; reseg(s); });
 $('#colorMode').onchange = (e) => {
@@ -288,10 +290,10 @@ function describe() {
 // Guided setup
 const guide = { step: 0, pick: {} };
 const GUIDE = [
-  { title: 'What is in the image?', text: 'Zoom in on an edge if you are not sure.', key: 'type', options: () => [['photo', 'Photo or painting', 'Shading and many colours'], ['blended', 'Artwork with soft edges', 'Logos and drawings with smooth, slightly blurred edges'], ['hard', 'Artwork with hard edges', 'Pixel stair steps with no in-between colours, common in GIF files'], ['scan', 'Scan or line drawing', 'Ink or pencil on paper']] },
+  { title: 'What is in the image?', text: 'Zoom in on an edge if you are not sure.', key: 'type', options: () => [['photo', 'Photo or painting', 'Shading and many colours'], ['blended', 'Artwork with soft edges', 'Logos and drawings with smooth, slightly blurred edges'], ['hard', 'Artwork with hard edges', 'Pixel stair steps with no in-between colours, common in GIF files'], ['scan', 'Scan or line drawing', 'Ink or pencil on paper'], ['ink', 'Black lines only', 'Keeps the dark lines of any picture, drops the colours']] },
   { title: 'How good is the image?', text: 'Lower quality gets more cleanup, which can remove fine detail.', key: 'quality', options: () => [[0, 'Perfect', 'Straight from a design app'], [1, 'Good', 'Clean, perhaps lightly compressed'], [2, 'Fair', 'Visible JPG marks around edges'], [3, 'Poor', 'Noisy, blurry or heavily compressed']] },
   { title: 'How much detail do you want?', text: 'More detail means more shapes and a larger file.', key: 'detail', when: (p) => p.type === 'photo', options: () => [['low', 'Low', 'Bold shapes, like a poster'], ['medium', 'Medium', 'A good balance'], ['high', 'High', 'As close to the photo as possible']] },
-  { title: 'Which colours should it use?', text: 'You can change single colours later.', key: 'colors', when: (p) => p.type !== 'photo', options: () => [['auto', 'Choose for me', 'Pathloom counts the colours'], ...[2, 4, 8].map((n) => { const c = topColors(n); return c.length === n ? [n, `${n} colours`, '', c] : null; }).filter(Boolean), ['unlimited', 'Unlimited', 'Best for gradients and shading']] },
+  { title: 'Which colours should it use?', text: 'You can change single colours later.', key: 'colors', when: (p) => p.type !== 'photo' && p.type !== 'ink', options: () => [['auto', 'Choose for me', 'Pathloom counts the colours'], ...[2, 4, 8].map((n) => { const c = topColors(n); return c.length === n ? [n, `${n} colours`, '', c] : null; }).filter(Boolean), ['unlimited', 'Unlimited', 'Best for gradients and shading']] },
 ];
 function showGuide() {
   while (GUIDE[guide.step]?.when && !GUIDE[guide.step].when(guide.pick)) guide.step++;

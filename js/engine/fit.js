@@ -25,7 +25,7 @@ function intersect(p, q) {
 }
 
 /** Finds sharp corners. Returns [{i, x, y}] with x,y at the meeting point of both sides. */
-export function findCorners(pts, closed, win, minAngle) {
+export function findCorners(pts, closed, win, minAngle, keep = 0.62) {
   const n = pts.length, at = (i) => pts[((i % n) + n) % n];
   if (n < 6) return [];
   const side = (i, dir, len) => {
@@ -54,7 +54,7 @@ export function findCorners(pts, closed, win, minAngle) {
     if (!A || A.v < minAngle) continue;
     const s = angle(i, win * 0.5);
     // On a smooth bend the turn halves with the window; at a corner it stays.
-    if (!s || s.v < A.v * 0.62) continue;
+    if (!s || s.v < A.v * keep) continue;
     cand.push({ i, score: A.v + s.v, A });
   }
   cand.sort((a, b) => b.score - a.score);
@@ -193,22 +193,39 @@ export function fitPiece(pts, tol, reach, ta, tb, arcs = true, skipA = 1.6, skip
   });
 }
 
+/** Evens out wobble with a local parabola, which keeps bends as tight as they are. */
+export function smooth(pts, reach, closed) {
+  const n = pts.length;
+  let len = 0;
+  for (let i = 1; i < n; i++) len += hyp(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  const most = Math.min(Math.round((reach * n) / (len || 1)), Math.floor((n - 1) / (closed ? 6 : 2)));
+  if (most < 2) return pts;
+  return pts.map((p, i) => {
+    const m = closed ? most : Math.min(most, i, n - 1 - i);
+    if (m < 2) return p;
+    let x = 0, y = 0, s = 0;
+    for (let j = -m; j <= m; j++) { const q = pts[(i + j + n) % n], w = 3 * m * m + 3 * m - 1 - 5 * j * j; x += q[0] * w; y += q[1] * w; s += w; }
+    return [x / s, y / s];
+  });
+}
+
 /** Fits an open run of points: corners first, then the stretches between them. */
 export function fitOpen(pts, o, ta, tb) {
-  const cs = findCorners(pts, false, o.win, o.cornerAngle);
+  const cs = findCorners(pts, false, o.win, o.cornerAngle, o.keep);
   const path = { x: pts[0][0], y: pts[0][1], segs: [], corners: [] };
   let from = 0, start = pts[0];
   for (let k = 0; k <= cs.length; k++) {
     const c = cs[k], end = c ? [c.x, c.y] : pts[pts.length - 1], to = c ? c.i : pts.length - 1;
-    path.segs.push(...fitPiece([start, ...pts.slice(from + 1, to), end], o.tol, o.reach, k === 0 ? ta : null, c ? null : tb, o.arcs, k === 0 ? o.nodeSkip : undefined, c ? undefined : o.nodeSkip));
+    path.segs.push(...fitPiece(smooth([start, ...pts.slice(from + 1, to), end], o.smooth), o.tol, o.reach, k === 0 ? ta : null, c ? null : tb, o.arcs, k === 0 ? o.nodeSkip : undefined, c ? undefined : o.nodeSkip));
     if (c) { path.corners.push(path.segs.length - 1); start = end; from = c.i; }
   }
   return path;
 }
 
 export function fitClosed(pts, o) {
-  const n = pts.length, cs = findCorners(pts, true, o.win, o.cornerAngle);
+  const n = pts.length, cs = findCorners(pts, true, o.win, o.cornerAngle, o.keep);
   if (!cs.length) {
+    pts = smooth(pts, o.smooth, true);
     const wrap = [...pts.slice(-6), ...pts.slice(0, 7)], m = fitLine(wrap, 0, wrap.length - 1);
     const segs = fitPiece([...pts, pts[0]], o.tol, o.reach, [m.dx, m.dy], [-m.dx, -m.dy], false);
     return { x: pts[0][0], y: pts[0][1], segs, corners: [], closed: true };
@@ -219,7 +236,7 @@ export function fitClosed(pts, o) {
     const stop = k === cs.length - 1 ? d.i + n : d.i;
     for (let i = c.i + 1; i < stop; i++) run.push(pts[i % n]);
     run.push([d.x, d.y]);
-    path.segs.push(...fitPiece(run, o.tol, o.reach, null, null, o.arcs));
+    path.segs.push(...fitPiece(smooth(run, o.smooth), o.tol, o.reach, null, null, o.arcs));
     path.corners.push(path.segs.length - 1);
   }
   return path;

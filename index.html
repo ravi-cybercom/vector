@@ -113,13 +113,14 @@
     </div>
     <div class="panels">
       <div role="tabpanel" id="p-trace" aria-labelledby="t-trace">
-        <div class="btns"><button class="btn" id="guide">Help me choose settings</button><button class="btn quiet" id="prefs">Preferences</button></div>
+        <div class="btns"><button class="btn" id="guide">Help me choose settings</button><button class="btn" id="ink" aria-pressed="false">Black lines only</button><button class="btn quiet" id="prefs">Preferences</button></div>
         <details id="fixes"><summary>Something looks wrong?</summary><div class="fix-list"><button class="btn" data-fix="missing">Detail is missing</button><button class="btn" data-fix="busy">Too many tiny shapes</button><button class="btn" data-fix="spots">Spots or halos along edges</button><button class="btn" data-fix="jagged">Edges are jagged</button><button class="btn" data-fix="wobbly">Curves wobble</button><button class="btn" data-fix="colors">Colours are wrong</button><button class="btn" data-fix="scan">It is a scan or drawing</button></div></details>
-        <label class="row">Kind of image<select data-pick="type"><option value="auto">Automatic</option><option value="photo">Photo or painting</option><option value="blended">Artwork, soft edges</option><option value="hard">Artwork, hard edges</option><option value="scan">Scan or line drawing</option></select></label>
+        <label class="row">Kind of image<select data-pick="type"><option value="auto">Automatic</option><option value="photo">Photo or painting</option><option value="blended">Artwork, soft edges</option><option value="hard">Artwork, hard edges</option><option value="scan">Scan or line drawing</option><option value="ink">Black lines only</option></select></label>
         <p class="hint" id="found"></p>
         <label class="row">Detail<select data-pick="detail"><option value="low">Low, simple shapes</option><option value="medium">Medium</option><option value="high">High, most shapes</option></select></label>
         <label class="row">Image quality<select data-pick="quality"><option value="3">Poor, noisy or blurry</option><option value="2">Fair</option><option value="1">Good</option><option value="0">Perfect, no cleanup</option></select></label>
-        <label class="row">Colours<select id="colorMode"><option value="auto">Automatic</option><option value="unlimited">Unlimited</option><option value="count">Fixed number</option><option value="mine">My own palette</option></select></label>
+        <label class="slide" id="inkRow" hidden>Include lighter lines<output></output><input type="range" data-seg="inkLevel" min="20" max="75" step="1"></label>
+        <label class="row" id="colorRow">Colours<select id="colorMode"><option value="auto">Automatic</option><option value="unlimited">Unlimited</option><option value="count">Fixed number</option><option value="mine">My own palette</option></select></label>
         <label class="slide" id="countRow" hidden>Number of colours<output></output><input type="range" id="count" min="2" max="64" step="1"></label>
         <div id="mine" hidden><label class="row">Suggested palette<select id="suggest"><option value="">Choose a size</option></select></label><ul class="swatches" id="mineList"></ul><div class="btns"><button class="btn" id="mineAdd">Add colour</button><button class="btn" id="minePick" aria-pressed="false">Pick from image</button></div></div>
         <label class="slide">Ignore specks smaller than<output></output><input type="range" data-seg="minArea" min="0" max="100" step="1"></label>
