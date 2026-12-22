@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pathloom: turn images into vectors</title>
+<meta name="description" content="Convert PNG, JPG, GIF, BMP and WebP images to SVG, PDF, EPS, DXF or clean PNG. Free, and your image never leaves your browser.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#" id="home"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 25C5 9 27 23 27 7" fill="none" stroke="currentColor" stroke-width="3"/><rect x="2" y="22" width="7" height="7" class="n"/><rect x="23" y="3" width="7" height="7" class="n"/></svg>Pathloom</a>
+  <nav class="site-nav" aria-label="Main"><a href="#formats">Formats</a><a href="#tools">Tools</a><a href="#questions">Questions</a><a href="https://github.com/ravi-cybercom/vector">Source code</a></nav>
+  <div class="edit-nav" hidden><span id="fileName"></span><button id="newImage" class="btn quiet">New image</button></div>
+</header>
+<input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" hidden>
+
+<main id="landing">
+  <section class="hero">
+    <div class="pitch">
+      <h1>Turn any picture into shapes you can edit, print or cut</h1>
+      <p>Pathloom finds the colours, corners and curves in an image and redraws them as vectors. It runs in your browser, so the image stays on your device.</p>
+      <div class="drop" id="drop">
+        <button class="btn main" id="choose">Choose an image</button>
+        <p>or drop it here, or paste it with <kbd>Ctrl</kbd> <kbd>V</kbd></p>
+        <small>PNG, JPG, GIF, BMP or WebP, up to 30 MB</small>
+      </div>
+    </div>
+    <figure class="demo">
+      <canvas id="demo" aria-label="A lighthouse badge shown as pixels on the left and as a vector on the right"></canvas>
+      <input type="range" id="demoSplit" min="2" max="98" value="50" aria-label="Move the divider between pixels and vector">
+      <figcaption><span>Pixels</span><span>Vector</span></figcaption>
+    </figure>
+  </section>
+  <section class="samples" aria-labelledby="sampleTitle">
+    <h2 id="sampleTitle">No image handy? Open one of ours</h2>
+    <div id="sampleList"></div>
+  </section>
+
+  <section class="how">
+    <h2>What makes the result clean</h2>
+    <div class="how-grid">
+      <article><h3>Edges between pixels</h3><p>Soft edge pixels say how much of each colour they hold. Pathloom uses that to place borders to a fraction of a pixel, instead of following the stair steps.</p></article>
+      <article><h3>Real shapes</h3><p>A circle comes out as a circle with one centre and one radius. Ellipses, rounded rectangles, polygons and stars are recognised too, at any angle.</p></article>
+      <article><h3>One border, shared</h3><p>Where two colours touch, both use the same line. Nothing overlaps and nothing gaps, which matters when a blade or laser follows it.</p></article>
+    </div>
+  </section>
+
+  <section id="formats">
+    <h2>Pick the file your next step needs</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Format</th><th>Good for</th><th>What you can set</th></tr></thead>
+      <tbody>
+        <tr><th>SVG</th><td>Websites, Figma, Illustrator, Inkscape, cutting machines</td><td>Version 1.0, 1.1 or Tiny 1.2, fixed or fluid size, simple curves for Adobe apps</td></tr>
+        <tr><th>PDF</th><td>Print shops and sharing</td><td>Page size in inches, cm, mm or pixels</td></tr>
+        <tr><th>EPS</th><td>Older print and sign software</td><td>Page size and curve handling</td></tr>
+        <tr><th>DXF</th><td>CAD, CNC, laser and plasma cutting</td><td>Lines only, lines and arcs, or splines too</td></tr>
+        <tr><th>PNG</th><td>A sharper, larger pixel image</td><td>1 to 8 times the original size</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="tools">
+    <h2>Adjust it before you download</h2>
+    <dl class="tools">
+      <div><dt>Crop</dt><dd>Trace only the part you want.</dd></div>
+      <div><dt>Colours</dt><dd>Let Pathloom count them, or set 2 to 64. Change or hide any colour.</dd></div>
+      <div><dt>Background</dt><dd>Remove it around the subject, or everywhere that colour appears.</dd></div>
+      <div><dt>Shapes</dt><dd>Click shapes to recolour, remove or merge them.</dd></div>
+      <div><dt>Corners</dt><dd>Keep corners sharp, round all of them, or choose one by one.</dd></div>
+      <div><dt>Layers</dt><dd>Cut shapes out of each other or stack them. Group by colour, parent or layer.</dd></div>
+      <div><dt>Outlines</dt><dd>Export strokes instead of fills, with every shared edge drawn once for cutting.</dd></div>
+      <div><dt>Undo</dt><dd>Step back and forward through every change.</dd></div>
+    </dl>
+  </section>
+
+  <section id="questions">
+    <h2>Questions</h2>
+    <details><summary>Is my image uploaded anywhere?</summary><p>No. The tracing code runs in your browser, and the page has no server that could receive the image.</p></details>
+    <details><summary>Does it cost anything?</summary><p>No. There is no account, no watermark and no limit on downloads.</p></details>
+    <details><summary>Which images work best?</summary><p>Logos, icons, stickers, lettering and flat illustrations. Photos and soft gradients work, but turn into bands of flat colour, like a poster.</p></details>
+    <details><summary>How large can an image be?</summary><p>Up to 30 MB. Images above 3 megapixels are scaled down before tracing. Crop first to keep more detail in one area.</p></details>
+    <details><summary>How is transparency handled?</summary><p>See-through areas stay empty in the vector, and partly see-through colours keep their opacity in SVG, PDF and PNG.</p></details>
+    <details><summary>Why do I see thin white lines between shapes?</summary><p>Some viewers leave hairline seams where shapes touch. Keep “Fill seams” on in the export options to hide them.</p></details>
+    <details><summary>Which settings suit a cutting machine?</summary><p>Choose the “Cut or engrave” preset in the export panel. It draws each edge once as a thin line. Use DXF for CAD software, or SVG for most craft cutters.</p></details>
+  </section>
+  <footer><span>Pathloom is open source under the MIT licence.</span><a href="https://github.com/ravi-cybercom/vector">Source code</a><a href="https://github.com/ravi-cybercom/vector/archive/HEAD.zip">Download this site (.zip)</a></footer>
+</main>
+
+<main id="editor" hidden>
+  <section class="stage">
+    <div class="stage-bar">
+      <div class="seg" role="radiogroup" aria-label="View" id="views">
+        <button role="radio" data-view="vector" aria-checked="true">Vector</button><button role="radio" data-view="split" aria-checked="false">Compare</button><button role="radio" data-view="source" aria-checked="false">Original</button><button role="radio" data-view="outline" aria-checked="false">Outlines</button>
+      </div>
+      <div class="zoom"><button id="undo" class="btn quiet" disabled>Undo</button><button id="redo" class="btn quiet" disabled>Redo</button><span class="gap"></span><button id="zoomOut" class="btn quiet" aria-label="Zoom out">−</button><button id="zoomFit" class="btn quiet" title="Fit to window">Fit</button><button id="zoomIn" class="btn quiet" aria-label="Zoom in">+</button></div>
+    </div>
+    <div class="canvas-wrap"><canvas id="view" tabindex="0" aria-label="Traced image. Scroll to zoom, drag to move."></canvas>
+      <div id="busy" role="status" hidden><i></i>Tracing…</div>
+      <div id="cropBar" hidden><span>Drag a box around the part to keep</span><button class="btn main" id="cropApply">Crop</button><button class="btn quiet" id="cropCancel">Cancel</button></div>
+    </div>
+    <p id="status" role="status"></p>
+  </section>
+  <aside>
+    <div class="tabs" role="tablist" aria-label="Tools">
+      <button role="tab" id="t-trace" aria-controls="p-trace" aria-selected="true">Trace</button><button role="tab" id="t-colors" aria-controls="p-colors" aria-selected="false" tabindex="-1">Colours</button><button role="tab" id="t-shapes" aria-controls="p-shapes" aria-selected="false" tabindex="-1">Shapes</button><button role="tab" id="t-corners" aria-controls="p-corners" aria-selected="false" tabindex="-1">Corners</button><button role="tab" id="t-export" aria-controls="p-export" aria-selected="false" tabindex="-1">Export</button>
+    </div>
+    <div class="panels">
+      <div role="tabpanel" id="p-trace" aria-labelledby="t-trace">
+        <label class="row">Kind of image<select id="preset"><option value="auto">Automatic</option><option value="logo">Logo or icon</option><option value="line">Line art or scan</option><option value="photo">Photo or painting</option></select></label>
+        <label class="slide">Number of colours<output></output><input type="range" data-seg="colors" min="1" max="64" step="1"></label>
+        <label class="slide">Noise cleanup<output></output><input type="range" data-seg="denoise" min="0" max="3" step="1"></label>
+        <label class="slide">Ignore specks smaller than<output></output><input type="range" data-seg="minArea" min="0" max="100" step="1"></label>
+        <label class="slide">Simplify curves<output></output><input type="range" data-trace="tolerance" min="0.1" max="2" step="0.05"></label>
+        <label class="check"><input type="checkbox" data-trace="shapes"> Recognise circles, rectangles and stars</label>
+        <label class="check"><input type="checkbox" data-trace="symmetry"> Make mirrored shapes match exactly</label>
+        <div class="btns"><button class="btn" id="crop">Crop image</button><button class="btn quiet" id="uncrop" hidden>Undo crop</button></div>
+      </div>
+      <div role="tabpanel" id="p-colors" aria-labelledby="t-colors" hidden>
+        <fieldset id="bg"><legend>Background</legend><label><input type="radio" name="bg" value="keep" checked> Keep</label><label><input type="radio" name="bg" value="around"> Remove around the subject</label><label><input type="radio" name="bg" value="all"> Remove that colour everywhere</label></fieldset>
+        <h3>Palette</h3><p class="hint">Click a colour to change it. Untick it to leave it out.</p><ul id="palette"></ul>
+      </div>
+      <div role="tabpanel" id="p-shapes" aria-labelledby="t-shapes" hidden>
+        <p class="hint" id="shapeHint">Click a shape in the image. Hold Shift, or turn on the box below, to select several.</p>
+        <label class="check"><input type="checkbox" id="multi"> Select several</label>
+        <div class="btns"><label class="btn swatch-btn">Recolour<input type="color" id="shapeColor" disabled></label><button class="btn" id="shapeRemove" disabled>Remove</button><button class="btn" id="shapeMerge" disabled>Merge</button><button class="btn quiet" id="shapeClear" disabled>Clear selection</button></div>
+      </div>
+      <div role="tabpanel" id="p-corners" aria-labelledby="t-corners" hidden>
+        <label class="slide">Count as a corner above<output></output><input type="range" data-trace="cornerAngle" min="20" max="120" step="1"></label>
+        <label class="slide">Round every corner<output></output><input type="range" data-trace="cornerRadius" min="0" max="40" step="0.5"></label>
+        <p class="hint">Click a corner dot in the image to set it on its own.</p>
+        <label class="slide" id="oneCorner" hidden>This corner<output></output><input type="range" id="cornerR" min="0" max="40" step="0.5"></label>
+        <button class="btn quiet" id="cornerReset" disabled>Reset single corners</button>
+      </div>
+      <div role="tabpanel" id="p-export" aria-labelledby="t-export" hidden>
+        <fieldset class="formats"><legend>Format</legend><label><input type="radio" name="format" value="svg" checked><span>SVG</span></label><label><input type="radio" name="format" value="pdf"><span>PDF</span></label><label><input type="radio" name="format" value="eps"><span>EPS</span></label><label><input type="radio" name="format" value="dxf"><span>DXF</span></label><label><input type="radio" name="format" value="png"><span>PNG</span></label></fieldset>
+        <label class="row">Preset<select id="exPreset"><option value="edit">Edit in a design app</option><option value="web">Small file for the web</option><option value="cut">Cut or engrave</option><option value="custom" hidden>Custom</option></select></label>
+        <div data-for="svg"><label class="row">SVG version<select data-ex="svgVersion"><option value="1.1">1.1</option><option value="1.0">1.0</option><option value="tiny">Tiny 1.2</option></select></label><label class="check"><input type="checkbox" data-ex="svgFixedSize"> Fixed width and height</label><label class="check"><input type="checkbox" data-ex="svgAdobe"> Simple curves for Adobe apps</label></div>
+        <label class="row" data-for="dxf">DXF contents<select data-ex="dxfLevel"><option value="splines">Lines, arcs and splines</option><option value="arcs">Lines and arcs</option><option value="lines">Lines only</option></select></label>
+        <label class="row" data-for="png">PNG scale<select data-ex="pngScale" data-num><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+        <details><summary>Size</summary>
+          <label class="row">Output size<select data-ex="sizeMode"><option value="same">Same as image</option><option value="scale">Scale</option><option value="width">Set width</option><option value="height">Set height</option><option value="fit">Fit inside a box</option><option value="fill">Fill a box</option><option value="stretch">Stretch to a box</option></select></label>
+          <label class="row" data-size="scale">Scale factor<input type="number" data-ex="scale" data-num min="0.01" max="100" step="0.1"></label>
+          <label class="row" data-size="width fit fill stretch">Width<input type="number" data-ex="width" data-num min="0" step="any"></label>
+          <label class="row" data-size="height fit fill stretch">Height<input type="number" data-ex="height" data-num min="0" step="any"></label>
+          <label class="row">Unit<select data-ex="unit"><option value="px">Pixels</option><option value="in">Inches</option><option value="cm">Centimetres</option><option value="mm">Millimetres</option></select></label>
+          <label class="row">Pixels per inch<input type="number" data-ex="dpi" data-num min="1" max="2400" step="1"></label>
+          <p class="hint" id="sizeNote"></p>
+        </details>
+        <details><summary>Shapes and layers</summary>
+          <label class="row">Draw as<select data-ex="drawStyle"><option value="fill">Filled shapes</option><option value="shapes">Outline of each shape</option><option value="edges">Each edge once</option></select></label>
+          <label class="row">Overlaps<select data-ex="stacking"><option value="cutouts">Cut out</option><option value="stacked">Stacked</option></select></label>
+          <label class="row">Group by<select data-ex="groupBy"><option value="none">Nothing</option><option value="color">Colour</option><option value="parent">Parent shape</option><option value="layer">Layer</option></select></label>
+          <label class="check"><input type="checkbox" data-ex="flattenShapes"> Turn circles and rectangles into plain paths</label>
+          <div data-draw="fill"><label class="check"><input type="checkbox" data-ex="gapFill"> Fill seams between shapes</label><label class="row">Seam width (px)<input type="number" data-ex="gapWidth" data-num min="0" max="20" step="0.5"></label><label class="check"><input type="checkbox" data-ex="gapNonScaling"> Keep seam width when resized</label><label class="check"><input type="checkbox" data-ex="gapClip"> Trim seams at the outer edge</label></div>
+          <div data-draw="shapes edges"><label class="row">Line width (px)<input type="number" data-ex="strokeWidth" data-num min="0.01" max="50" step="any"></label><label class="check"><input type="checkbox" data-ex="strokeNonScaling"> Keep line width when resized</label><label class="check"><input type="checkbox" data-ex="strokeOverride"> Use one colour</label><label class="row">Line colour<input type="color" data-ex="strokeColor"></label></div>
+        </details>
+        <details><summary>Curve types</summary>
+          <label class="check"><input type="checkbox" data-curve="cubic"> Cubic curves</label><label class="check"><input type="checkbox" data-curve="quad"> Quadratic curves</label><label class="check"><input type="checkbox" data-curve="circular"> Circular arcs</label><label class="check"><input type="checkbox" data-curve="elliptical"> Elliptical arcs</label>
+          <label class="row">Accuracy when converting<select data-ex="lineTolerance" data-num><option value="0.3">Coarse, 0.3 px</option><option value="0.1">Medium, 0.1 px</option><option value="0.03">Fine, 0.03 px</option><option value="0.01">Very fine, 0.01 px</option></select></label>
+          <p class="hint">Types a format can’t hold are converted for you.</p>
+        </details>
+      </div>
+    </div>
+    <div class="save"><button class="btn main" id="download" disabled>Download SVG</button><button class="btn" id="copy" disabled>Copy SVG code</button></div>
+  </aside>
+</main>
+<div id="toast" role="alert" hidden></div>
+<noscript>Pathloom needs JavaScript, because all of the work happens in your browser.</noscript>
+</body>
+</html>
