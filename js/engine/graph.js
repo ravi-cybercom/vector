@@ -108,10 +108,10 @@ export function fitGraph(g, seg, opts) {
   // Hard-edged art has pixel steps half a pixel deep, so it needs a looser fit.
   const hard = seg.type === 'hard', photo = seg.type === 'photo';
   const base = opts.tolerance ?? 0.3, fine = !hard && !photo && !seg.rough;
-  const tol = (hard ? Math.max(base, 0.62) : photo ? Math.max(base, 0.5) : fine ? base * 0.45 : base) * scale;
+  const tol = (hard ? (seg.few ? Math.max(base * 1.33, 0.4) : Math.max(base, 0.62)) : photo ? Math.max(base, 0.5) : fine ? base * 0.45 : base * 0.6) * scale;
   const o = {
-    tol, whole: Math.max(tol, base * scale), win: (hard ? 6 : photo ? 5 : fine ? 1.9 : 3.6) * scale, reach: (hard ? 5 : fine ? 1.0 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false,
-    nodeSkip: fine ? 0.9 * scale : 1.4 * scale + 0.4, skip: 0.6 * scale, plan: !photo, keep: 0.76, smooth: (hard ? 9 : photo ? 0 : fine ? 0.7 : 1.5) * scale,
+    tol, whole: Math.max(tol, base * scale), win: (hard ? 6 : photo ? 5 : fine ? 1.9 : 2.8) * scale, reach: (hard ? 5 : fine ? 1.0 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false,
+    nodeSkip: fine ? 0.9 * scale : 1.4 * scale + 0.4, skip: 0.6 * scale, plan: !photo, keep: 0.76, smooth: (hard ? (seg.few ? 4 : 9) : photo ? 0 : fine ? 0.7 : 2.5) * scale,
   };
   // Beside a junction three colours blend, which misplaces points: those are skipped.
 

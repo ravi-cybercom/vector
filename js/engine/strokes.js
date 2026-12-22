@@ -2,6 +2,8 @@
 import { premul, project } from './segment.js';
 
 const gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2], p[3] - q[3]);
+/** Close in brightness, and in colour as far as a JPG can tell. */
+const like = (p, q) => { const t = ([r, g, b, a]) => { const y = 0.299 * r + 0.587 * g + 0.114 * b; return [y, b - y, r - y, a]; }, u = t(p), v = t(q); return Math.abs(u[0] - v[0]) < 38 && Math.hypot(u[1] - v[1], u[2] - v[2]) < 45 && Math.abs(u[3] - v[3]) < 40; };
 const plain = (c) => (c[3] < 8 ? [0, 0, 0, 0] : [...c.slice(0, 3).map((v) => Math.min(255, Math.max(0, Math.round((v * 255) / c[3])))), Math.round(c[3] > 243 ? 255 : c[3])]);
 
 /**
@@ -68,6 +70,8 @@ export function findStrokes(data, w, h, flat, labels, palette, { fixed = false, 
     }
     // Many pixels at exactly this strength: a colour of its own, not a thinner version of another.
     const steady = k.full >= 14 && k.full > k.half * 0.2 && k.count >= 3;
+    // JPG marks beside edges look like faint lines; real ones are clear, frequent and unlike every known colour.
+    if (noisy && (k.count < 3 || k.full < 14 || gap(k.c, k.G) < 70 || pm.some((p) => like(p, k.c)))) continue;
     if (same || (mixed && !steady) || k.full < 5) continue;
     out.push(plain(k.c)); pm.push(k.c);
   }
@@ -76,7 +80,7 @@ export function findStrokes(data, w, h, flat, labels, palette, { fixed = false, 
     let best = -1, bc = Infinity;
     for (let j = 0; j < pm.length; j++) {
       if (j === g.ground) continue;
-      const [t, e] = project(g.top, g.G, pm[j]), cost = e + (tint ? 100 : 45) * Math.max(0, 0.95 - t) + (t < 0.1 ? 200 : 0) - (g.near.has(j) ? 18 : 0);
+      const [t, e] = project(g.top, g.G, pm[j]), cost = e + (tint ? 200 : 45) * Math.max(0, 0.95 - t) + (t < 0.1 ? 200 : 0) - (g.near.has(j) ? 18 : 0);
       if (cost < bc) { bc = cost; best = j; }
     }
     if (best < 0 || bc > most) { for (const i of g.pix) ground[i] = -1; continue; }
@@ -103,7 +107,7 @@ function splitGroups(groups, id, w, h, at, base, least) {
       const pix = [s];
       for (let q = 0; q < pix.length; q++) {
         const i = pix[q], x = i % w, y = (i / w) | 0;
-        for (let yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1); yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) { const j = yy * w + xx; if (left.has(j) && gap(top.get(i), top.get(j)) < 24) { left.delete(j); pix.push(j); } }
+        for (let yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1); yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) { const j = yy * w + xx; if (left.has(j) && gap(top.get(s), top.get(j)) < 32) { left.delete(j); pix.push(j); } }
       }
       parts.push(pix);
     }

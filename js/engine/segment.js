@@ -310,7 +310,7 @@ export function segment(image, opts = {}) {
     }
   }
   if (few) cleanup(data, labels, w, h, palette, 3);
-  if (type === 'hard') return finish({ a: labels, b: new Int32Array(n0).fill(-1), t: new Float32Array(n0) }, w, h, { soft: 0.8 }, minArea, { palette, type, unlimited: loose });
+  if (type === 'hard') return finish({ a: labels, b: new Int32Array(n0).fill(-1), t: new Float32Array(n0) }, w, h, { soft: 0.8 }, minArea, { palette, type, few, unlimited: loose });
   const core = new Uint8Array(n0);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, l = labels[i];
@@ -318,7 +318,7 @@ export function segment(image, opts = {}) {
     core[i] = 1;
     for (let yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1); yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) if (labels[yy * w + xx] !== l) core[i] = 0;
   }
-  return finish(shares(data, w, h, labels, core, palette, { ...thin, noisy }), w, h, noisy ? { rounds: 4, calm: 1.6 } : {}, minArea, { palette, type, unlimited: loose, rough: noisy });
+  return finish(shares(data, w, h, labels, core, palette, { ...thin, noisy }), w, h, noisy ? { rounds: 6, calm: 1.3 } : {}, minArea, { palette, type, unlimited: loose, rough: noisy });
 }
 
 /** Artwork with gradients or soft shadows: even areas are known, the pixels between them are shared out. */
