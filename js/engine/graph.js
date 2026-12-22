@@ -112,7 +112,8 @@ export function buildGraph(seg) {
 }
 
 /** Averages neighbouring points: evens out pixel steps and keeps them in order. */
-function relax(raw, loop) {
+function relax(raw, loop, times = 1) {
+  if (times > 1) raw = relax(raw, loop, times - 1);
   const n = raw.length;
   if (n < 8) return raw.slice();
   const out = [];
@@ -123,8 +124,9 @@ function relax(raw, loop) {
 export function fitGraph(g, seg, opts) {
   const { scale } = seg, w = g.width, h = g.height;
   // Hard-edged art has pixel steps half a pixel deep, so it needs a looser fit.
-  const base = opts.tolerance ?? 0.3, tol = (g.antialiased < 0.2 ? Math.max(base, 0.55) : base) * scale;
-  const o = { tol, win: 3.6 * scale, reach: 3 * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false, nodeSkip: 1.4 * scale + 0.4 };
+  const hard = seg.type === 'hard', photo = seg.type === 'photo';
+  const base = opts.tolerance ?? 0.3, tol = (hard ? Math.max(base, 0.62) : photo ? Math.max(base, 0.5) : g.antialiased < 0.2 ? Math.max(base, 0.55) : base) * scale;
+  const o = { tol, win: (hard ? 6 : photo ? 5 : 3.6) * scale, reach: (hard ? 5 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false, nodeSkip: 1.4 * scale + 0.4 };
   // Beside a junction three colours blend, which misplaces points: those are skipped.
 
   // Move each junction to where its borders really meet.
@@ -171,7 +173,7 @@ export function fitGraph(g, seg, opts) {
       c.path = { x: c.a.x, y: c.a.y, segs: [{ t: 'L', x: e[0], y: e[1] }], corners: [], frame: true };
       continue;
     }
-    const pts = relax(c.raw, c.loop);
+    const pts = relax(c.raw, c.loop, hard || photo ? 4 : 1);
     if (c.loop) {
       c.path = (opts.shapes !== false && fitShape(pts, tol)) || null;
       if (!c.path) {

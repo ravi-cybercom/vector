@@ -1,17 +1,19 @@
 // Public engine entry point. Works in a page, a worker or Node.
-import { segment } from './segment.js';
+import { retouch, segment, weakSpots } from './segment.js';
 import { applyCorners, buildGraph, fitGraph } from './graph.js';
 import { transformPath } from './curves.js';
 import { toHex } from './color.js';
 
 export { segment };
 
-/** Joins regions: each entry is a list of region ids that become one shape in the first id's colour. */
+const idAt = (seg, x, y) => seg.comp[Math.min(seg.height - 1, Math.floor(y * seg.scale)) * seg.width + Math.min(seg.width - 1, Math.floor(x * seg.scale))];
+
+/** Joins regions: each entry lists points [x, y], one inside each region. The first one's colour is kept. */
 function applyMerges(seg, merges) {
   if (!merges?.length) return seg;
   const to = seg.label.map((_, i) => i);
   const root = (i) => { while (to[i] !== i) i = to[i]; return i; };
-  for (const [keep, ...rest] of merges) for (const r of rest) if (r < to.length && keep < to.length) to[root(r)] = root(keep);
+  for (const pts of merges) { const [keep, ...rest] = pts.map(([x, y]) => idAt(seg, x, y)); for (const r of rest) to[root(r)] = root(keep); }
   const comp = new Int32Array(seg.comp.length), area = seg.area.slice().fill(0);
   for (let i = 0; i < comp.length; i++) { comp[i] = root(seg.comp[i]); area[comp[i]]++; }
   return { ...seg, comp, area };
@@ -19,10 +21,10 @@ function applyMerges(seg, merges) {
 
 /**
  * Builds shapes from a segmentation.
- * @param {object} opts tolerance (px), cornerAngle (deg), cornerRadius (px), corners, shapes, symmetry, arcs, merges
+ * @param {object} opts tolerance (px), cornerAngle (deg), cornerRadius (px), corners, shapes, symmetry, arcs, merges, retouch
  */
 export function trace(base, opts = {}) {
-  const seg = applyMerges(base, opts.merges), k = 1 / seg.scale;
+  const seg = applyMerges(retouch(base, opts.retouch), opts.merges), k = 1 / seg.scale;
   const g = buildGraph(seg);
   fitGraph(g, seg, opts);
   const corners = applyCorners(g.chains, seg.scale, opts);
@@ -67,7 +69,7 @@ export function trace(base, opts = {}) {
     width: seg.width * k, height: seg.height * k,
     palette: seg.palette.map((c) => ({ hex: toHex(c), alpha: c[3] < 8 ? 0 : c[3] / 255 })),
     regions: list, chains, corners,
-    background: findBackground(seg), antialiased: g.antialiased,
+    background: findBackground(seg), antialiased: g.antialiased, type: seg.type, unlimited: seg.unlimited, weak: seg.type === 'photo' ? [] : weakSpots(seg),
     stats: {
       shapes: chains.filter((c) => c.path.prim).length,
       symmetric: chains.filter((c) => c.path.symmetric).length,

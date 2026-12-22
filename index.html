@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pathloom: turn images into vectors</title>
-<meta name="description" content="Convert PNG, JPG, GIF, BMP and WebP images to SVG, PDF, EPS, DXF or clean PNG. Free, and your image never leaves your browser.">
+<meta name="description" content="Convert PNG, JPG, GIF, BMP and WebP images to SVG, PDF, AI, EPS, DXF or clean PNG. Free, and your image never leaves your browser.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/site.css">
@@ -16,7 +16,7 @@
   <nav class="site-nav" aria-label="Main"><a href="#formats">Formats</a><a href="#tools">Tools</a><a href="#questions">Questions</a><a href="https://github.com/ravi-cybercom/vector">Source code</a></nav>
   <div class="edit-nav" hidden><span id="fileName"></span><button id="newImage" class="btn quiet">New image</button></div>
 </header>
-<input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" hidden>
+<input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" multiple hidden>
 
 <main id="landing">
   <section class="hero">
@@ -26,7 +26,7 @@
       <div class="drop" id="drop">
         <button class="btn main" id="choose">Choose an image</button>
         <p>or drop it here, or paste it with <kbd>Ctrl</kbd> <kbd>V</kbd></p>
-        <small>PNG, JPG, GIF, BMP or WebP, up to 30 MB</small>
+        <small>PNG, JPG, GIF, BMP or WebP, up to 30 MB. Choose several to convert them together.</small>
       </div>
     </div>
     <figure class="demo">
@@ -56,6 +56,7 @@
       <tbody>
         <tr><th>SVG</th><td>Websites, Figma, Illustrator, Inkscape, cutting machines</td><td>Version 1.0, 1.1 or Tiny 1.2, fixed or fluid size, simple curves for Adobe apps</td></tr>
         <tr><th>PDF</th><td>Print shops and sharing</td><td>Page size in inches, cm, mm or pixels</td></tr>
+        <tr><th>AI</th><td>Adobe Illustrator</td><td>Artboard size. The file is PDF based</td></tr>
         <tr><th>EPS</th><td>Older print and sign software</td><td>Page size and curve handling</td></tr>
         <tr><th>DXF</th><td>CAD, CNC, laser and plasma cutting</td><td>Lines only, lines and arcs, or splines too</td></tr>
         <tr><th>PNG</th><td>A sharper, larger pixel image</td><td>1 to 8 times the original size</td></tr>
@@ -66,14 +67,16 @@
   <section id="tools">
     <h2>Adjust it before you download</h2>
     <dl class="tools">
+      <div><dt>Guided setup</dt><dd>Answer three questions and get the right settings.</dd></div>
       <div><dt>Crop</dt><dd>Trace only the part you want.</dd></div>
-      <div><dt>Colours</dt><dd>Let Pathloom count them, or set 2 to 64. Change or hide any colour.</dd></div>
+      <div><dt>Colours</dt><dd>Automatic, unlimited, a fixed number, or your own palette. Change or hide any colour.</dd></div>
       <div><dt>Background</dt><dd>Remove it around the subject, or everywhere that colour appears.</dd></div>
       <div><dt>Shapes</dt><dd>Click shapes to recolour, remove or merge them.</dd></div>
+      <div><dt>Retouch</dt><dd>Paint on the colour map to join broken lines, split shapes or clear leftovers.</dd></div>
       <div><dt>Corners</dt><dd>Keep corners sharp, round all of them, or choose one by one.</dd></div>
       <div><dt>Layers</dt><dd>Cut shapes out of each other or stack them. Group by colour, parent or layer.</dd></div>
       <div><dt>Outlines</dt><dd>Export strokes instead of fills, with every shared edge drawn once for cutting.</dd></div>
-      <div><dt>Undo</dt><dd>Step back and forward through every change.</dd></div>
+      <div><dt>Several at once</dt><dd>Drop a batch of images and save them all in one zip.</dd></div>
     </dl>
   </section>
 
@@ -81,7 +84,7 @@
     <h2>Questions</h2>
     <details><summary>Is my image uploaded anywhere?</summary><p>No. The tracing code runs in your browser, and the page has no server that could receive the image.</p></details>
     <details><summary>Does it cost anything?</summary><p>No. There is no account, no watermark and no limit on downloads.</p></details>
-    <details><summary>Which images work best?</summary><p>Logos, icons, stickers, lettering and flat illustrations. Photos and soft gradients work, but turn into bands of flat colour, like a poster.</p></details>
+    <details><summary>Which images work best?</summary><p>Logos, icons, stickers, lettering and flat illustrations. Photos and gradients work too: they become many small shapes of flat colour. Raise Detail to get closer to the photo, or lower it for a poster look.</p></details>
     <details><summary>How large can an image be?</summary><p>Up to 30 MB. Images above 3 megapixels are scaled down before tracing. Crop first to keep more detail in one area.</p></details>
     <details><summary>How is transparency handled?</summary><p>See-through areas stay empty in the vector, and partly see-through colours keep their opacity in SVG, PDF and PNG.</p></details>
     <details><summary>Why do I see thin white lines between shapes?</summary><p>Some viewers leave hairline seams where shapes touch. Keep “Fill seams” on in the export options to hide them.</p></details>
@@ -94,7 +97,7 @@
   <section class="stage">
     <div class="stage-bar">
       <div class="seg" role="radiogroup" aria-label="View" id="views">
-        <button role="radio" data-view="vector" aria-checked="true">Vector</button><button role="radio" data-view="split" aria-checked="false">Compare</button><button role="radio" data-view="source" aria-checked="false">Original</button><button role="radio" data-view="outline" aria-checked="false">Outlines</button>
+        <button role="radio" data-view="vector" aria-checked="true">Vector</button><button role="radio" data-view="split" aria-checked="false">Compare</button><button role="radio" data-view="source" aria-checked="false">Original</button><button role="radio" data-view="segments" aria-checked="false">Segments</button><button role="radio" data-view="outline" aria-checked="false">Outlines</button>
       </div>
       <div class="zoom"><button id="undo" class="btn quiet" disabled>Undo</button><button id="redo" class="btn quiet" disabled>Redo</button><span class="gap"></span><button id="zoomOut" class="btn quiet" aria-label="Zoom out">−</button><button id="zoomFit" class="btn quiet" title="Fit to window">Fit</button><button id="zoomIn" class="btn quiet" aria-label="Zoom in">+</button></div>
     </div>
@@ -106,13 +109,18 @@
   </section>
   <aside>
     <div class="tabs" role="tablist" aria-label="Tools">
-      <button role="tab" id="t-trace" aria-controls="p-trace" aria-selected="true">Trace</button><button role="tab" id="t-colors" aria-controls="p-colors" aria-selected="false" tabindex="-1">Colours</button><button role="tab" id="t-shapes" aria-controls="p-shapes" aria-selected="false" tabindex="-1">Shapes</button><button role="tab" id="t-corners" aria-controls="p-corners" aria-selected="false" tabindex="-1">Corners</button><button role="tab" id="t-export" aria-controls="p-export" aria-selected="false" tabindex="-1">Export</button>
+      <button role="tab" id="t-trace" aria-controls="p-trace" aria-selected="true">Trace</button><button role="tab" id="t-colors" aria-controls="p-colors" aria-selected="false" tabindex="-1">Colours</button><button role="tab" id="t-shapes" aria-controls="p-shapes" aria-selected="false" tabindex="-1">Shapes</button><button role="tab" id="t-retouch" aria-controls="p-retouch" aria-selected="false" tabindex="-1">Retouch</button><button role="tab" id="t-corners" aria-controls="p-corners" aria-selected="false" tabindex="-1">Corners</button><button role="tab" id="t-export" aria-controls="p-export" aria-selected="false" tabindex="-1">Export</button>
     </div>
     <div class="panels">
       <div role="tabpanel" id="p-trace" aria-labelledby="t-trace">
-        <label class="row">Kind of image<select id="preset"><option value="auto">Automatic</option><option value="logo">Logo or icon</option><option value="line">Line art or scan</option><option value="photo">Photo or painting</option></select></label>
-        <label class="slide">Number of colours<output></output><input type="range" data-seg="colors" min="1" max="64" step="1"></label>
-        <label class="slide">Noise cleanup<output></output><input type="range" data-seg="denoise" min="0" max="3" step="1"></label>
+        <button class="btn" id="guide">Help me choose settings</button>
+        <label class="row">Kind of image<select data-pick="type"><option value="auto">Automatic</option><option value="photo">Photo or painting</option><option value="blended">Artwork, soft edges</option><option value="hard">Artwork, hard edges</option><option value="scan">Scan or line drawing</option></select></label>
+        <p class="hint" id="found"></p>
+        <label class="row">Detail<select data-pick="detail"><option value="low">Low, simple shapes</option><option value="medium">Medium</option><option value="high">High, most shapes</option></select></label>
+        <label class="row">Image quality<select data-pick="quality"><option value="3">Poor, noisy or blurry</option><option value="2">Fair</option><option value="1">Good</option><option value="0">Perfect, no cleanup</option></select></label>
+        <label class="row">Colours<select id="colorMode"><option value="auto">Automatic</option><option value="unlimited">Unlimited</option><option value="count">Fixed number</option><option value="mine">My own palette</option></select></label>
+        <label class="slide" id="countRow" hidden>Number of colours<output></output><input type="range" id="count" min="2" max="64" step="1"></label>
+        <div id="mine" hidden><ul class="swatches" id="mineList"></ul><div class="btns"><button class="btn" id="mineAdd">Add colour</button><button class="btn" id="minePick" aria-pressed="false">Pick from image</button></div></div>
         <label class="slide">Ignore specks smaller than<output></output><input type="range" data-seg="minArea" min="0" max="100" step="1"></label>
         <label class="slide">Simplify curves<output></output><input type="range" data-trace="tolerance" min="0.1" max="2" step="0.05"></label>
         <label class="check"><input type="checkbox" data-trace="shapes"> Recognise circles, rectangles and stars</label>
@@ -121,12 +129,22 @@
       </div>
       <div role="tabpanel" id="p-colors" aria-labelledby="t-colors" hidden>
         <fieldset id="bg"><legend>Background</legend><label><input type="radio" name="bg" value="keep" checked> Keep</label><label><input type="radio" name="bg" value="around"> Remove around the subject</label><label><input type="radio" name="bg" value="all"> Remove that colour everywhere</label></fieldset>
-        <h3>Palette</h3><p class="hint">Click a colour to change it. Untick it to leave it out.</p><ul id="palette"></ul>
+        <h3>Palette</h3><p class="hint">Click a colour to change it. Untick it to leave it out. The number is its opacity.</p><ul id="palette"></ul>
       </div>
       <div role="tabpanel" id="p-shapes" aria-labelledby="t-shapes" hidden>
         <p class="hint" id="shapeHint">Click a shape in the image. Hold Shift, or turn on the box below, to select several.</p>
         <label class="check"><input type="checkbox" id="multi"> Select several</label>
         <div class="btns"><label class="btn swatch-btn">Recolour<input type="color" id="shapeColor" disabled></label><button class="btn" id="shapeRemove" disabled>Remove</button><button class="btn" id="shapeMerge" disabled>Merge</button><button class="btn quiet" id="shapeClear" disabled>Clear selection</button></div>
+      </div>
+      <div role="tabpanel" id="p-retouch" aria-labelledby="t-retouch" hidden>
+        <p class="hint">Fix the colour map before it becomes curves: join broken lines, separate shapes, or clear leftovers.</p>
+        <div class="seg tools-seg" role="radiogroup" aria-label="Retouch tool" id="tools2"><button role="radio" data-tool="paint" aria-checked="true">Brush</button><button role="radio" data-tool="fill" aria-checked="false">Fill</button><button role="radio" data-tool="dissolve" aria-checked="false">Dissolve</button><button role="radio" data-tool="pick" aria-checked="false">Pick</button></div>
+        <p class="hint" id="toolHint"></p>
+        <label class="row" id="brushColorRow">Colour<input type="color" id="brushColor" value="#000000"></label>
+        <label class="check" id="brushClearRow"><input type="checkbox" id="brushClear"> Paint see-through instead</label>
+        <label class="slide" id="brushSizeRow">Brush size<output>3 px</output><input type="range" id="brushSize" min="1" max="60" step="0.5" value="3"></label>
+        <h3>Weak spots</h3><p class="hint" id="weakText"></p>
+        <div class="btns"><button class="btn" id="weakNext">Show next</button><button class="btn quiet" id="retouchClear" disabled>Undo all retouching</button></div>
       </div>
       <div role="tabpanel" id="p-corners" aria-labelledby="t-corners" hidden>
         <label class="slide">Count as a corner above<output></output><input type="range" data-trace="cornerAngle" min="20" max="120" step="1"></label>
@@ -136,8 +154,9 @@
         <button class="btn quiet" id="cornerReset" disabled>Reset single corners</button>
       </div>
       <div role="tabpanel" id="p-export" aria-labelledby="t-export" hidden>
-        <fieldset class="formats"><legend>Format</legend><label><input type="radio" name="format" value="svg" checked><span>SVG</span></label><label><input type="radio" name="format" value="pdf"><span>PDF</span></label><label><input type="radio" name="format" value="eps"><span>EPS</span></label><label><input type="radio" name="format" value="dxf"><span>DXF</span></label><label><input type="radio" name="format" value="png"><span>PNG</span></label></fieldset>
+        <fieldset class="formats"><legend>Format</legend><label><input type="radio" name="format" value="svg" checked><span>SVG</span></label><label><input type="radio" name="format" value="pdf"><span>PDF</span></label><label><input type="radio" name="format" value="eps"><span>EPS</span></label><label><input type="radio" name="format" value="ai"><span>AI</span></label><label><input type="radio" name="format" value="dxf"><span>DXF</span></label><label><input type="radio" name="format" value="png"><span>PNG</span></label></fieldset>
         <label class="row">Preset<select id="exPreset"><option value="edit">Edit in a design app</option><option value="web">Small file for the web</option><option value="cut">Cut or engrave</option><option value="custom" hidden>Custom</option></select></label>
+        <p class="hint" data-for="ai">This AI file is PDF based. Illustrator opens it with editable paths.</p>
         <div data-for="svg"><label class="row">SVG version<select data-ex="svgVersion"><option value="1.1">1.1</option><option value="1.0">1.0</option><option value="tiny">Tiny 1.2</option></select></label><label class="check"><input type="checkbox" data-ex="svgFixedSize"> Fixed width and height</label><label class="check"><input type="checkbox" data-ex="svgAdobe"> Simple curves for Adobe apps</label></div>
         <label class="row" data-for="dxf">DXF contents<select data-ex="dxfLevel"><option value="splines">Lines, arcs and splines</option><option value="arcs">Lines and arcs</option><option value="lines">Lines only</option></select></label>
         <label class="row" data-for="png">PNG scale<select data-ex="pngScale" data-num><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
@@ -168,6 +187,8 @@
     <div class="save"><button class="btn main" id="download" disabled>Download SVG</button><button class="btn" id="copy" disabled>Copy SVG code</button></div>
   </aside>
 </main>
+<dialog id="guideBox"><form method="dialog"><h2 id="gTitle"></h2><p id="gText"></p><div id="gOptions"></div><div class="btns"><button class="btn quiet" value="cancel">Cancel</button><button class="btn" type="button" id="gBack">Back</button></div></form></dialog>
+<dialog id="batchBox"><h2>Convert several images</h2><p>Each image is traced with automatic settings. Open one on its own to adjust it.</p><label class="row">Format<select id="batchFormat"><option value="svg">SVG</option><option value="pdf">PDF</option><option value="eps">EPS</option><option value="ai">AI</option><option value="dxf">DXF</option><option value="png">PNG</option></select></label><ul id="batchList"></ul><div class="btns"><button class="btn main" id="batchSave" disabled>Download all (.zip)</button><button class="btn quiet" id="batchClose">Close</button></div></dialog>
 <div id="toast" role="alert" hidden></div>
 <noscript>Pathloom needs JavaScript, because all of the work happens in your browser.</noscript>
 </body>

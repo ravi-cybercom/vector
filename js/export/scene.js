@@ -33,9 +33,15 @@ export function outputSize(w, h, o) {
 const LIMITS = {
   svg: {}, png: {},
   eps: { quad: false, circular: false, elliptical: false },
+  ai: { quad: false, circular: false, elliptical: false },
   pdf: { quad: false, circular: false, elliptical: false },
   dxf: {},
 };
+
+export function regionAt(r, x, y) {
+  if (x < 0 || y < 0 || x >= r.width || y >= r.height) return -1;
+  return r.map[Math.floor((y * r.mapHeight) / r.height) * r.mapWidth + Math.floor((x * r.mapWidth) / r.width)];
+}
 
 export function buildScene(result, options = {}, edits = {}) {
   const o = { ...DEFAULTS, ...options, curves: { ...DEFAULTS.curves, ...(options.curves || {}) } };
@@ -70,12 +76,18 @@ export function buildScene(result, options = {}, edits = {}) {
     const parts = edges.map(edge);
     return { x: parts[0].x, y: parts[0].y, segs: parts.flatMap((p) => p.segs), closed: true, prim: parts.length === 1 ? parts[0].prim : undefined };
   };
+  // Shape edits are stored by position, so find which shape each one lands on.
+  const placed = new Map();
+  for (const e of edits.regions || []) placed.set(regionAt(result, e.x, e.y), e.hex);
+  for (const id of edits.hidden || []) if (!placed.has(id)) placed.set(id, null);
   const paint = (r) => {
     if (r === undefined) return null;
-    const own = edits.regions?.[r.id];
+    const own = placed.get(r.id);
     if (own !== undefined) return own === null ? null : { hex: own, alpha: 1 };
-    const c = result.palette[r.color], swap = edits.palette?.[r.color];
-    if (swap !== undefined) return swap === null ? null : { hex: swap, alpha: c.alpha || 1 };
+    let c = result.palette[r.color];
+    const swap = edits.palette?.[r.color], alpha = edits.alpha?.[r.color];
+    if (alpha !== undefined) c = { ...c, alpha };
+    if (swap !== undefined) return swap === null ? null : { hex: swap, alpha: alpha ?? (c.alpha || 1) };
     return c.alpha ? c : null;
   };
   const byId = new Map(result.regions.map((r) => [r.id, r]));

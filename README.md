@@ -1,6 +1,6 @@
 # Pathloom
 
-Turns PNG, JPG, GIF, BMP and WebP images into SVG, PDF, EPS, DXF or clean PNG files. Everything runs in the browser: no server, no account, no upload.
+Turns PNG, JPG, GIF, BMP and WebP images into SVG, PDF, AI, EPS, DXF or clean PNG files. Everything runs in the browser: no server, no account, no upload.
 
 ## Run it
 
@@ -15,7 +15,10 @@ To publish it with GitHub Pages, open **Settings → Pages**, choose **Deploy fr
 
 ## Features
 
-- Automatic colour count, or 2 to 64 colours, with noise cleanup and speck removal
+- Detects photos, soft-edged art and hard-edged art, and traces each its own way; a guided setup asks instead
+- Automatic, unlimited or fixed colour count, or your own palette; three detail levels; noise cleanup and speck removal
+- Colour map view with brush, fill and dissolve tools, and a finder for lines that may have broken
+- Several images at once, saved as one zip
 - Borders placed to a fraction of a pixel using edge blending
 - Recognises circles, ellipses, rounded and rotated rectangles, polygons and stars; evens out mirrored shapes
 - Lines, circular arcs, elliptical arcs, quadratic and cubic curves
@@ -27,6 +30,7 @@ To publish it with GitHub Pages, open **Settings → Pages**, choose **Deploy fr
 | Step | File |
 | --- | --- |
 | Find the palette and give every pixel a colour | `js/engine/color.js`, `js/engine/segment.js` |
+| Merge photos and gradients into regions (statistical region merging) | `js/engine/regions.js` |
 | Build a graph of shared borders between regions | `js/engine/graph.js` |
 | Fit shapes, lines, arcs and curves | `js/engine/fit.js`, `js/engine/curves.js` |
 | Write files | `js/export/` |
@@ -44,7 +48,9 @@ const blob = await exportFile(result, { format: 'svg' });
 
 ## Limits
 
-Images over 3 megapixels are scaled down first. Tracing uses geometry, not a trained model, so photos and soft gradients become bands of flat colour, and very small or blurry text may need a larger source image.
+Images over 3 megapixels are scaled down first. Tracing uses geometry, not a trained model, so photos and gradients become many small shapes of flat colour, and very small or blurry text may need a larger source image.
+
+AI files are PDF based, not the older native Illustrator format.
 
 ## Credits
 

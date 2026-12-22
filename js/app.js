@@ -1,23 +1,22 @@
 import { Viewer } from './viewer.js';
 import { DEFAULTS } from './export/scene.js';
+import { Tracer } from './tracer.js';
+import { zip } from './zip.js';
 import { buildScene, countNodes, exportFile } from './export/index.js';
 
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
 const MAX_BYTES = 30 * 1024 * 1024, MAX_PIXELS = 3_000_000;
 
 const PRESETS = {
-  auto: { segment: { colors: 0, denoise: 1, minArea: 5 }, trace: { tolerance: 0.3 } },
-  logo: { segment: { colors: 0, denoise: 1, minArea: 12 }, trace: { tolerance: 0.45 } },
-  line: { segment: { colors: 2, denoise: 2, minArea: 12 }, trace: { tolerance: 0.4 } },
-  photo: { segment: { colors: 32, denoise: 2, minArea: 25 }, trace: { tolerance: 0.6 } },
+  auto: { denoise: 1, colors: 0 }, photo: { denoise: 1, colors: 'unlimited' }, blended: { denoise: 1, colors: 0 }, hard: { denoise: 0, colors: 0 }, scan: { denoise: 2, colors: 2 },
 };
 const EXPORTS = {
   edit: { drawStyle: 'fill', stacking: 'cutouts', groupBy: 'none', gapFill: true, strokeOverride: false, strokeWidth: 1 },
   web: { drawStyle: 'fill', stacking: 'stacked', groupBy: 'color', gapFill: true, strokeOverride: false, strokeWidth: 1 },
   cut: { drawStyle: 'edges', stacking: 'cutouts', groupBy: 'none', gapFill: false, strokeOverride: true, strokeColor: '#ff0000', strokeWidth: 0.1 },
 };
-const noEdits = () => ({ palette: {}, regions: {}, merges: [], corners: {}, bg: 'keep' });
-const fresh = () => ({ preset: 'auto', crop: null, segment: { ...PRESETS.auto.segment }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
+const noEdits = () => ({ palette: {}, alpha: {}, regions: [], merges: [], retouch: [], corners: {}, bg: 'keep' });
+const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: 'medium', colors: 0, denoise: 1, minArea: null, palette: null }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
 
 let source = null; // { bitmap, width, height, name }
 let work = null; // the cropped, size-limited image being traced
@@ -25,23 +24,6 @@ let st = fresh(), past = [], future = [], result = null, tab = 'trace';
 let ex = structuredClone(DEFAULTS);
 
 // ---- Worker -------------------------------------------------------------
-class Tracer {
-  constructor() { this.n = 0; this.start(); }
-  start() {
-    this.w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    this.w.onmessage = ({ data }) => { const p = this.wait; if (!p || data.id !== p.id) return; this.wait = null; data.error ? p.no(new Error(data.error)) : p.ok(data.result); };
-    this.w.onerror = (e) => { const p = this.wait; this.wait = null; p?.no(new Error(e.message || 'The tracing engine could not start.')); };
-  }
-  /** Runs a trace. A newer call replaces an unfinished one, which then resolves to null. */
-  run(image, segment, trace) {
-    if (this.wait) { this.wait.ok(null); this.wait = null; this.w.terminate(); this.start(); this.sent = null; }
-    return new Promise((ok, no) => {
-      this.wait = { id: ++this.n, ok, no };
-      this.w.postMessage({ id: this.n, image: this.sent === image ? undefined : image, segment, trace });
-      this.sent = image;
-    });
-  }
-}
 const tracer = new Tracer();
 
 // ---- Views --------------------------------------------------------------
@@ -96,7 +78,7 @@ function close() {
 }
 const choose = () => { $('#file').value = ''; $('#file').click(); };
 $('#choose').onclick = $('#newImage').onclick = choose;
-$('#file').onchange = (e) => e.target.files[0] && open(e.target.files[0], e.target.files[0].name);
+$('#file').onchange = (e) => openFiles(e.target.files);
 $('#home').onclick = (e) => { e.preventDefault(); history.pushState(null, '', location.pathname); close(); };
 addEventListener('popstate', () => { if (location.hash === '#edit' && source) { $('#landing').hidden = true; $('.site-nav').hidden = true; $('#editor').hidden = false; $('.edit-nav').hidden = false; document.body.classList.add('editing'); } else if (!$('#editor').hidden) close(); });
 addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((q) => q.type.startsWith('image/')); if (f) open(f, f.name || 'pasted.png'); });
@@ -104,7 +86,7 @@ let depth = 0;
 addEventListener('dragenter', (e) => { if (e.dataTransfer?.types.includes('Files')) { depth++; document.body.classList.add('dragging'); } });
 addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('dragging'); } });
 addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => { e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); const f = e.dataTransfer.files[0]; if (f) open(f, f.name); });
+addEventListener('drop', (e) => { e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); openFiles(e.dataTransfer.files); });
 
 const SAMPLES = [['lighthouse.png', 'Lighthouse badge'], ['teapot.png', 'Teapot'], ['cactus.png', 'Cactus, no background', 1], ['paper-plane.png', 'Paper plane sketch', 1], ['tiles.png', 'Tile pattern'], ['dunes.jpg', 'Desert dunes']];
 for (const [file, label, fit] of SAMPLES) {
@@ -116,13 +98,15 @@ for (const [file, label, fit] of SAMPLES) {
   $('#sampleList').append(b);
 }
 
+const engineOpts = (s) => { const o = { ...s }; if (o.minArea === null) delete o.minArea; if (!o.palette?.length) delete o.palette; return o; };
+
 // ---- Tracing and history ------------------------------------------------
 async function retrace() {
   if (work.key !== JSON.stringify(st.crop)) loadWork();
   $('#busy').hidden = false; $('#download').disabled = $('#copy').disabled = true;
   const t0 = performance.now();
   try {
-    const r = await tracer.run(work.image, st.segment, { ...st.trace, corners: st.edits.corners, merges: st.edits.merges });
+    const r = await tracer.run(work.image, engineOpts(st.segment), { ...st.trace, corners: st.edits.corners, merges: st.edits.merges, retouch: st.edits.retouch });
     if (!r) return;
     result = r; result.ms = performance.now() - t0;
     $('#busy').hidden = true;
@@ -136,8 +120,8 @@ async function retrace() {
 /** Background removal is stored as a choice and turned into hidden shapes or colours here. */
 function edits() {
   const e = st.edits, bg = result.background;
-  if (e.bg === 'around') return { palette: e.palette, regions: { ...Object.fromEntries(bg.regions.map((id) => [id, null])), ...e.regions } };
-  if (e.bg === 'all') return { palette: { ...e.palette, [bg.color]: null }, regions: e.regions };
+  if (e.bg === 'around') return { ...e, hidden: bg.regions };
+  if (e.bg === 'all') return { ...e, palette: { ...e.palette, [bg.color]: null } };
   return e;
 }
 
@@ -149,7 +133,7 @@ function refresh() {
   const extra = [result.stats.shapes && `${result.stats.shapes} exact shape${result.stats.shapes > 1 ? 's' : ''}`, result.stats.symmetric && `${result.stats.symmetric} mirrored`].filter(Boolean).join(', ');
   $('#status').textContent = `${work.image.width} × ${work.image.height} px${work.scaled ? ' (scaled down to 3 megapixels)' : ''} · ${n.shapes} shapes · ${n.nodes} points${extra ? ` · ${extra}` : ''} · traced in ${(result.ms / 1000).toFixed(1)} s`;
   $('#download').disabled = $('#copy').disabled = false;
-  drawPalette(); shapeButtons(); sizeNote();
+  drawPalette(); shapeButtons(); sizeNote(); describe();
 }
 
 const snap = () => structuredClone(st);
@@ -173,24 +157,31 @@ function step(from, to) {
 $('#undo').onclick = () => step(past, future);
 $('#redo').onclick = () => step(future, past);
 addEventListener('keydown', (e) => {
-  if ($('#editor').hidden || /^(INPUT|SELECT)$/.test(e.target.tagName) && e.target.type === 'number') return;
+  if ($('#editor').hidden || document.querySelector('dialog[open]') || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? step(future, past) : step(past, future); }
   else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); step(future, past); }
   else if (e.ctrlKey || e.metaKey || e.altKey) return;
+  else if (k === 'o') { view.flip = true; view.draw(); }
   else if (k === '+' || k === '=') view.zoomAt(1.3); else if (k === '-') view.zoomAt(1 / 1.3); else if (k === '0') view.fit();
   else if (k === 'escape') { if (view.cropping) endCrop(); else { view.selected.clear(); view.draw(); shapeButtons(); } }
   else if ((k === 'delete' || k === 'backspace') && view.selected.size) { e.preventDefault(); $('#shapeRemove').click(); }
 });
 
+addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'o') { view.flip = false; view.draw(); } });
+
 // ---- Controls -----------------------------------------------------------
 const LABEL = {
-  colors: (v) => (v > 1 ? v : 'Automatic'), denoise: (v) => ['Off', 'Light', 'Medium', 'Strong'][v], minArea: (v) => (v ? `${v} px` : 'Keep all'),
+  minArea: (v) => (v === null ? 'Automatic' : `${v} px`),
   tolerance: (v) => `${(+v).toFixed(2)} px`, cornerAngle: (v) => `${v}°`, cornerRadius: (v) => (+v ? `${v} px` : 'Off'),
 };
 function sync() {
-  $('#preset').value = st.preset;
-  for (const i of $$('[data-seg]')) { const k = i.dataset.seg, v = k === 'colors' ? Math.max(1, st.segment.colors) : st.segment[k]; i.value = v; i.previousElementSibling.textContent = LABEL[k](v); }
+  $('[data-pick=type]').value = st.type; $('[data-pick=detail]').value = st.segment.detail; $('[data-pick=quality]').value = st.segment.denoise;
+  $('#colorMode').value = st.mode; $('#countRow').hidden = st.mode !== 'count'; $('#mine').hidden = st.mode !== 'mine';
+  if (st.mode === 'count') { $('#count').value = st.segment.colors; $('#countRow output').textContent = st.segment.colors; }
+  if (st.mode === 'mine') drawMine();
+  for (const i of $$('[data-seg]')) { const k = i.dataset.seg, v = st.segment[k]; i.value = v ?? 0; i.previousElementSibling.textContent = LABEL[k](v); }
+  $('#retouchClear').disabled = !st.edits.retouch.length;
   for (const i of $$('[data-trace]')) { const k = i.dataset.trace; if (i.type === 'checkbox') i.checked = st.trace[k]; else { i.value = st.trace[k]; i.previousElementSibling.textContent = LABEL[k](st.trace[k]); } }
   $(`[name=bg][value=${st.edits.bg}]`).checked = true;
   $('#undo').disabled = !past.length; $('#redo').disabled = !future.length;
@@ -198,15 +189,111 @@ function sync() {
 }
 /** New colour separation gives new shapes, so edits tied to the old ones are dropped. */
 const reseg = (s) => { s.edits = { ...noEdits(), bg: s.edits.bg }; view.selected.clear(); view.corner = null; $('#oneCorner').hidden = true; };
-$('#preset').onchange = (e) => change((s) => { const p = PRESETS[e.target.value]; s.preset = e.target.value; s.segment = { ...p.segment }; Object.assign(s.trace, p.trace); reseg(s); });
-for (const i of $$('[data-seg]')) i.oninput = () => change((s) => { const k = i.dataset.seg; s.segment[k] = k === 'colors' && +i.value < 2 ? 0 : +i.value; reseg(s); }, { tag: i.dataset.seg });
+function setType(s, type) {
+  const p = PRESETS[type];
+  s.type = type; s.segment.type = type === 'scan' ? 'blended' : type; s.segment.denoise = p.denoise; s.segment.colors = p.colors; s.segment.palette = null;
+  s.mode = p.colors === 'unlimited' ? 'unlimited' : p.colors ? 'count' : 'auto';
+}
+const hexes = () => result.palette.filter((c) => c.alpha).map((c) => c.hex);
+/** The colours that cover most of the image, for a starting palette. */
+function topColors(max) {
+  if (!result.unlimited) return hexes().slice(0, max);
+  const out = [], rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  for (const near of [60, 34, 18]) for (const r of [...result.regions].sort((a, b) => b.area - a.area)) {
+    const c = result.palette[r.color];
+    if (out.length < max && c.alpha && out.every((o) => Math.hypot(...rgb(o).map((v, i) => v - rgb(c.hex)[i])) > near)) out.push(c.hex);
+  }
+  return out;
+}
+const asPalette = (list) => { const p = list.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))); if (result?.palette.some((c) => !c.alpha)) p.push([0, 0, 0, 0]); return p; };
+const isClear = (c) => c.length > 3 && c[3] === 0, hexOf = (c) => `#${c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+$('[data-pick=type]').onchange = (e) => change((s) => { setType(s, e.target.value); reseg(s); });
+$('[data-pick=detail]').onchange = (e) => change((s) => { s.segment.detail = e.target.value; reseg(s); });
+$('[data-pick=quality]').onchange = (e) => change((s) => { s.segment.denoise = +e.target.value; reseg(s); });
+$('#colorMode').onchange = (e) => {
+  const m = e.target.value;
+  if (!result) return sync();
+  const count = Math.min(64, Math.max(2, result.unlimited ? 12 : hexes().length)), mine = asPalette(topColors(10));
+  change((s) => { s.mode = m; s.segment.colors = m === 'unlimited' ? m : m === 'count' ? count : 0; s.segment.palette = m === 'mine' ? mine : null; reseg(s); });
+};
+$('#count').oninput = (e) => change((s) => { s.segment.colors = +e.target.value; reseg(s); }, { tag: 'count' });
+function drawMine() {
+  const list = st.segment.palette || [], shown = list.filter((c) => !isClear(c));
+  $('#mineList').replaceChildren(...list.map((c, i) => {
+    if (isClear(c)) return null;
+    const li = document.createElement('li'), col = document.createElement('input'), x = document.createElement('button');
+    col.type = 'color'; col.value = hexOf(c); col.setAttribute('aria-label', `Palette colour ${hexOf(c)}`);
+    col.onchange = () => change((s) => { s.segment.palette[i] = asPalette([col.value])[0]; reseg(s); });
+    x.textContent = '×'; x.setAttribute('aria-label', `Remove ${hexOf(c)}`); x.disabled = shown.length < 2;
+    x.onclick = () => change((s) => { s.segment.palette.splice(i, 1); reseg(s); });
+    li.append(col, x);
+    return li;
+  }).filter(Boolean));
+}
+function addMine(hex) {
+  if (st.segment.palette.length >= 64) return toast('A palette can hold 64 colours.');
+  if (st.segment.palette.some((c) => !isClear(c) && hexOf(c) === hex)) return toast(`${hex} is already in the palette.`);
+  change((s) => { s.segment.palette.push(asPalette([hex])[0]); reseg(s); });
+}
+$('#mineAdd').onclick = () => { let v = 0; while (st.segment.palette.some((c) => c[0] === v && c[1] === v && c[2] === v)) v += 8; addMine(hexOf([v, v, v])); };
+let picking = false;
+const setPicking = (on) => { picking = on; $('#minePick').setAttribute('aria-pressed', on); view.cursor = on ? 'crosshair' : null; if (on) { setView('source'); toast('Click a colour in the image.'); } };
+$('#minePick').onclick = () => setPicking(!picking);
+const sourceColor = (x, y) => hexOf([...work.canvas.getContext('2d').getImageData(Math.floor(x), Math.floor(y), 1, 1).data].slice(0, 3));
+
+/** Says what automatic settings decided. */
+function describe() {
+  const kind = { photo: 'a photo', blended: 'artwork with soft edges', hard: 'artwork with hard edges' }[result.type];
+  $('#found').hidden = st.type !== 'auto';
+  $('#found').textContent = `Looks like ${kind}, traced with ${result.unlimited ? 'unlimited' : hexes().length} colour${!result.unlimited && hexes().length === 1 ? '' : 's'}.`;
+  const n = result.weak.length;
+  $('#weakText').textContent = n ? `${n}${n === 400 ? ' or more' : ''} place${n > 1 ? 's' : ''} where shapes of the same colour almost touch. Check whether a line broke there.` : result.type === 'photo' ? 'Not checked for photos.' : 'None found.';
+  $('#weakNext').disabled = !n;
+}
+
+// Guided setup
+const guide = { step: 0, pick: {} };
+const GUIDE = [
+  { title: 'What is in the image?', text: 'Zoom in on an edge if you are not sure.', key: 'type', options: () => [['photo', 'Photo or painting', 'Shading and many colours'], ['blended', 'Artwork with soft edges', 'Logos and drawings with smooth, slightly blurred edges'], ['hard', 'Artwork with hard edges', 'Pixel stair steps with no in-between colours, common in GIF files'], ['scan', 'Scan or line drawing', 'Ink or pencil on paper']] },
+  { title: 'How good is the image?', text: 'Lower quality gets more cleanup, which can remove fine detail.', key: 'quality', options: () => [[0, 'Perfect', 'Straight from a design app'], [1, 'Good', 'Clean, perhaps lightly compressed'], [2, 'Fair', 'Visible JPG marks around edges'], [3, 'Poor', 'Noisy, blurry or heavily compressed']] },
+  { title: 'How much detail do you want?', text: 'More detail means more shapes and a larger file.', key: 'detail', when: (p) => p.type === 'photo', options: () => [['low', 'Low', 'Bold shapes, like a poster'], ['medium', 'Medium', 'A good balance'], ['high', 'High', 'As close to the photo as possible']] },
+  { title: 'Which colours should it use?', text: 'You can change single colours later.', key: 'colors', when: (p) => p.type !== 'photo', options: () => [['auto', 'Choose for me', 'Pathloom counts the colours'], ...[2, 4, 8].map((n) => { const c = topColors(n); return c.length === n ? [n, `${n} colours`, '', c] : null; }).filter(Boolean), ['unlimited', 'Unlimited', 'Best for gradients and shading']] },
+];
+function showGuide() {
+  while (GUIDE[guide.step]?.when && !GUIDE[guide.step].when(guide.pick)) guide.step++;
+  const g = GUIDE[guide.step];
+  if (!g) {
+    $('#guideBox').close();
+    const p = guide.pick;
+    return change((s) => {
+      setType(s, p.type); s.segment.denoise = p.quality; s.segment.detail = p.detail || 'medium';
+      if (p.colors === 'unlimited') { s.mode = 'unlimited'; s.segment.colors = 'unlimited'; } else if (p.colors > 0) { s.mode = 'count'; s.segment.colors = p.colors; } else if (p.colors === 'auto') { s.mode = 'auto'; s.segment.colors = 0; }
+      reseg(s);
+    });
+  }
+  $('#gTitle').textContent = g.title; $('#gText').textContent = g.text; $('#gBack').hidden = !guide.step;
+  $('#gOptions').replaceChildren(...g.options().map(([v, name, note, chips]) => {
+    const b = document.createElement('button'), t = document.createElement('strong'), n = document.createElement('small');
+    b.type = 'button'; t.textContent = name; n.textContent = note; b.append(t, n);
+    if (chips) { const c = document.createElement('span'); c.className = 'chips'; c.append(...chips.map((h) => { const i = document.createElement('i'); i.style.background = h; return i; })); b.append(c); }
+    b.onclick = () => { guide.pick[g.key] = v; guide.step++; showGuide(); };
+    return b;
+  }));
+  $('#gOptions button').focus();
+}
+$('#guide').onclick = () => { if (!result) return; guide.step = 0; guide.pick = {}; $('#guideBox').showModal(); showGuide(); };
+$('#gBack').onclick = () => { do guide.step--; while (guide.step > 0 && GUIDE[guide.step].when && !GUIDE[guide.step].when(guide.pick)); showGuide(); };
+for (const i of $$('[data-seg]')) i.oninput = () => change((s) => { const k = i.dataset.seg; s.segment[k] = +i.value; reseg(s); }, { tag: i.dataset.seg });
 for (const i of $$('[data-trace]')) i.oninput = () => change((s) => { s.trace[i.dataset.trace] = i.type === 'checkbox' ? i.checked : +i.value; }, { tag: i.type === 'checkbox' ? null : i.dataset.trace });
 
 function setTab(name) {
   tab = name;
   for (const b of $$('[role=tab]')) { const on = b.id === `t-${name}`; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $(`#${b.getAttribute('aria-controls')}`).hidden = !on; }
-  view.showCorners = name === 'corners'; view.cursor = name === 'shapes' || name === 'corners' ? 'pointer' : null;
+  if (picking) setPicking(false);
+  view.mark = null; view.showCorners = name === 'corners'; view.cursor = name === 'shapes' || name === 'corners' ? 'pointer' : null;
   if (name !== 'shapes') { view.selected.clear(); shapeButtons(); }
+  if (name === 'retouch' && view.mode !== 'segments') setView('segments'); else if (name !== 'retouch' && view.mode === 'segments') setView('vector');
+  setTool(tool);
   if ((name === 'shapes' || name === 'corners') && view.mode === 'source') setView('vector');
   view.draw();
 }
@@ -239,10 +326,11 @@ $('#uncrop').onclick = () => change((s) => { s.crop = null; reseg(s); });
 
 // Colours
 function drawPalette() {
+  const many = 40;
   const area = new Map();
   for (const r of result.regions) area.set(r.color, (area.get(r.color) || 0) + r.area);
   const all = result.width * result.height;
-  $('#palette').replaceChildren(...result.palette.map((c, i) => ({ c, i, a: area.get(i) || 0 })).filter((q) => q.a && q.c.alpha).sort((p, q) => q.a - p.a).map(({ c, i, a }) => {
+  $('#palette').replaceChildren(...result.palette.map((c, i) => ({ c, i, a: area.get(i) || 0 })).filter((q) => q.a && q.c.alpha).sort((p, q) => q.a - p.a).slice(0, many).map(({ c, i, a }) => {
     const li = document.createElement('li'), on = document.createElement('input'), col = document.createElement('input'), name = document.createElement('span'), share = document.createElement('small');
     const set = st.edits.palette[i], hex = set || c.hex;
     on.type = 'checkbox'; on.checked = set !== null; on.setAttribute('aria-label', `Include ${hex}`);
@@ -251,7 +339,10 @@ function drawPalette() {
     col.oninput = () => { name.textContent = col.value; clearTimeout(drawPalette.t); };
     col.onchange = () => change((s) => { s.edits.palette[i] = col.value; }, { trace: false });
     name.textContent = hex; share.textContent = a / all < 0.001 ? 'under 0.1%' : `${((a / all) * 100).toFixed(1)}%`;
-    li.append(on, col, name, share);
+    const op = document.createElement('input');
+    op.type = 'number'; op.min = 0; op.max = 100; op.value = Math.round((st.edits.alpha[i] ?? c.alpha) * 100); op.setAttribute('aria-label', `Opacity of ${hex} in percent`);
+    op.onchange = () => change((s) => { s.edits.alpha[i] = Math.min(100, Math.max(0, +op.value || 0)) / 100; }, { trace: false });
+    li.append(on, col, name, op, share);
     return li;
   }));
 }
@@ -260,6 +351,8 @@ for (const r of $$('[name=bg]')) r.onchange = () => change((s) => { s.edits.bg =
 // Shapes and corners
 function pick([x, y], e) {
   if (!result) return;
+  if (picking) { if (x >= 0 && y >= 0 && x < view.w && y < view.h) { const h = sourceColor(x, y); setPicking(false); setView('vector'); addMine(h); } return; }
+  if (tab === 'retouch') return useTool(x, y);
   if (tab === 'corners') {
     let best = null, bd = 14 / view.zoom;
     for (const c of result.corners) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; best = c; } }
@@ -274,15 +367,17 @@ function pick([x, y], e) {
   if (id >= 0) view.selected.has(id) ? view.selected.delete(id) : view.selected.add(id);
   view.draw(); shapeButtons();
 }
-const colorOf = (id) => { const r = result.regions.find((q) => q.id === id), e = edits(); return e.regions[id] ?? e.palette[r.color] ?? result.palette[r.color].hex; };
+const colorOf = (id) => { const r = result.regions.find((q) => q.id === id), e = edits(); return e.regions.findLast((q) => view.regionAt(q.x, q.y) === id)?.hex ?? e.palette[r.color] ?? result.palette[r.color].hex; };
+/** A point inside a shape. Edits remember this instead of the shape's number, which changes with every trace. */
+function spot(id) { const r = result, i = r.map.indexOf(id); return { x: ((i % r.mapWidth) + 0.5) * (r.width / r.mapWidth), y: (Math.floor(i / r.mapWidth) + 0.5) * (r.height / r.mapHeight) }; }
 function shapeButtons() {
   const n = view.selected.size;
   $('#shapeColor').disabled = $('#shapeRemove').disabled = $('#shapeClear').disabled = !n; $('#shapeMerge').disabled = n < 2;
   $('#shapeHint').textContent = n ? `${n} shape${n > 1 ? 's' : ''} selected.` : 'Click a shape in the image. Hold Shift, or turn on the box below, to select several.';
   if (n) $('#shapeColor').value = colorOf([...view.selected][0]);
 }
-$('#shapeColor').onchange = (e) => change((s) => { for (const id of view.selected) s.edits.regions[id] = e.target.value; }, { trace: false });
-$('#shapeRemove').onclick = () => { change((s) => { for (const id of view.selected) s.edits.regions[id] = null; view.selected.clear(); }, { trace: false }); };
+$('#shapeColor').onchange = (e) => change((s) => { for (const id of view.selected) s.edits.regions.push({ ...spot(id), hex: e.target.value }); }, { trace: false });
+$('#shapeRemove').onclick = () => { change((s) => { for (const id of view.selected) s.edits.regions.push({ ...spot(id), hex: null }); view.selected.clear(); }, { trace: false }); };
 $('#shapeClear').onclick = () => { view.selected.clear(); view.draw(); shapeButtons(); };
 $('#shapeMerge').onclick = () => {
   const ids = [...view.selected], set = new Set(ids);
@@ -290,10 +385,86 @@ $('#shapeMerge').onclick = () => {
   const seen = new Set([ids[0]]), todo = [ids[0]];
   while (todo.length) { const a = todo.pop(); for (const c of result.chains) for (const [p, q] of [[c.left, c.right], [c.right, c.left]]) if (p === a && set.has(q) && !seen.has(q)) { seen.add(q); todo.push(q); } }
   if (seen.size < ids.length) return toast('Only shapes that touch each other can be merged. To match separate shapes, recolour them.');
-  change((s) => { s.edits.merges.push(ids); view.selected = new Set([ids[0]]); });
+  change((s) => { s.edits.merges.push(ids.map((id) => { const p = spot(id); return [p.x, p.y]; })); view.selected.clear(); });
 };
 $('#cornerR').oninput = (e) => { const k = view.corner, v = +e.target.value; if (!k) return; $('#oneCorner output').textContent = LABEL.cornerRadius(v); change((s) => { s.edits.corners[k] = v; }, { tag: `c${k}` }); };
 $('#cornerReset').onclick = () => change((s) => { s.edits.corners = {}; view.corner = null; $('#oneCorner').hidden = true; });
+
+// ---- Retouching the colour map ------------------------------------------
+let tool = 'paint', weak = -1;
+const HINT = { paint: 'Draw on the image to add this colour.', fill: 'Click a segment to give it this colour. It joins neighbours that already have it.', dissolve: 'Click a segment to split it between the segments around it.', pick: 'Click a segment to use its colour for the brush.' };
+const ink = () => ($('#brushClear').checked ? null : $('#brushColor').value);
+function setTool(t) {
+  tool = t;
+  for (const b of $$('#tools2 button')) { const on = b.dataset.tool === t; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; }
+  $('#toolHint').textContent = HINT[t]; $('#brushSizeRow').hidden = t !== 'paint'; $('#brushColorRow').hidden = $('#brushClearRow').hidden = t === 'dissolve' || t === 'pick';
+  view.brush = tab === 'retouch' && t === 'paint' ? { size: +$('#brushSize').value, hex: ink() } : null;
+  if (tab === 'retouch') view.cursor = 'crosshair';
+  view.draw();
+}
+for (const b of $$('#tools2 button')) b.onclick = () => setTool(b.dataset.tool);
+$('#brushSize').oninput = (e) => { e.target.previousElementSibling.textContent = `${e.target.value} px`; setTool(tool); };
+$('#brushColor').oninput = () => { $('#brushClear').checked = false; setTool(tool); }; $('#brushClear').onchange = () => setTool(tool);
+const retouchWith = (op) => { if (st.edits.retouch.length >= 1000) return toast('That is 1,000 retouches. Download the file and continue in a vector editor.'); view.mark = null; change((s) => { s.edits.retouch.push(op); }); };
+view.onStroke = (pts) => retouchWith({ k: 'paint', hex: ink(), size: +$('#brushSize').value, pts: pts.map((p) => p.map((v) => +v.toFixed(2))) });
+function useTool(x, y) {
+  const id = view.regionAt(x, y);
+  if (id < 0) return;
+  if (tool === 'pick') { const c = result.palette[result.regions.find((r) => r.id === id).color]; $('#brushClear').checked = !c.alpha; if (c.alpha) $('#brushColor').value = c.hex; return setTool('paint'); }
+  retouchWith(tool === 'fill' ? { k: 'fill', hex: ink(), x, y } : { k: 'dissolve', x, y });
+}
+$('#weakNext').onclick = () => { weak = (weak + 1) % result.weak.length; view.goTo(...result.weak[weak]); $('#weakNext').textContent = `Show next (${weak + 1} of ${result.weak.length})`; };
+$('#retouchClear').onclick = () => change((s) => { s.edits.retouch = []; });
+
+// ---- Several images -----------------------------------------------------
+let batch = null;
+function openFiles(files) {
+  const list = [...files];
+  if (list.length === 1) return open(list[0], list[0].name || 'pasted.png');
+  if (list.length) runBatch(list);
+}
+async function runBatch(files) {
+  const me = (batch = { tracer: new Tracer(), done: [] });
+  const rows = files.map((f) => { const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span'); a.textContent = f.name; b.textContent = 'Waiting'; li.append(a, b); return li; });
+  $('#batchList').replaceChildren(...rows); $('#batchSave').disabled = true;
+  if (!$('#batchBox').open) $('#batchBox').showModal();
+  for (let i = 0; i < files.length && batch === me; i++) {
+    const say = (t) => { rows[i].lastChild.textContent = t; };
+    say('Tracing…');
+    try {
+      if (files[i].size > MAX_BYTES) throw new Error('Over 30 MB');
+      const b = await createImageBitmap(files[i]).catch(() => { throw new Error('Not a readable image'); }), p = pixels(b, 0, 0, b.width, b.height), d = fresh();
+      const r = await me.tracer.run(p.image, engineOpts(d.segment), d.trace);
+      if (batch !== me) return;
+      me.done.push({ name: files[i].name.replace(/\.[^.]+$/, ''), r });
+      say(`${r.regions.length} shapes`);
+    } catch (e) { say(e.message); }
+  }
+  $('#batchSave').disabled = !me.done.length;
+}
+$('#batchSave').onclick = async () => {
+  const format = $('#batchFormat').value, used = new Map(), files = [];
+  $('#batchSave').disabled = true;
+  try {
+    for (const { name, r } of batch.done) {
+      const n = used.get(name) || 0;
+      used.set(name, n + 1);
+      files.push({ name: `${name}${n ? `-${n + 1}` : ''}.${format}`, data: new Uint8Array(await (await exportFile(r, { ...DEFAULTS, format }, {})).arrayBuffer()) });
+    }
+    save(zip(files), `pathloom-${format}.zip`);
+  } catch (e) { toast(e.message); }
+  $('#batchSave').disabled = false;
+};
+$('#batchClose').onclick = () => $('#batchBox').close();
+$('#batchBox').onclose = () => { batch?.tracer.w.terminate(); batch = null; };
+
+function save(blob, name) {
+  const a = document.createElement('a'), kb = blob.size / 1024;
+  a.href = URL.createObjectURL(blob); a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  toast(`Saved ${name} (${kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`}).`);
+}
 
 // ---- Export -------------------------------------------------------------
 function syncExport() {
@@ -330,12 +501,7 @@ $('#exPreset').onchange = (e) => { Object.assign(ex, EXPORTS[e.target.value]); s
 
 $('#download').onclick = async () => {
   try {
-    const blob = await exportFile(result, ex, edits()), a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = `${source.name}.${ex.format}`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-    const kb = blob.size / 1024;
-    toast(`Saved ${a.download} (${kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`}).`);
+    save(await exportFile(result, ex, edits()), `${source.name}.${ex.format}`);
   } catch (e) { toast(e.message); }
 };
 $('#copy').onclick = async () => {
@@ -350,7 +516,7 @@ sync(); syncExport();
     const b = await createImageBitmap(await (await fetch('samples/lighthouse.png')).blob()), p = pixels(b, 0, 0, b.width, b.height);
     demo.setImage(b, b.width, b.height);
     demo.showNodes = true;
-    const r = await tracer.run(p.image, PRESETS.auto.segment, { tolerance: 0.3 });
+    const r = await tracer.run(p.image, engineOpts(fresh().segment), { tolerance: 0.3 });
     if (r) demo.setResult(r, DEFAULTS, {});
   } catch { /* The page works without the demo. */ }
 })();

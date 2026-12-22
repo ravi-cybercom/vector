@@ -1,5 +1,5 @@
 // Zoomable canvas that shows the source image, the vector result, or both.
-import { buildScene, pathData } from './export/scene.js';
+import { buildScene, pathData, regionAt } from './export/scene.js';
 
 export class Viewer {
   constructor(canvas, { onPick, interactive = true } = {}) {
@@ -26,6 +26,7 @@ export class Viewer {
     this.gaps = s.gaps.map((g) => ({ color: g.color, path: new Path2D(pathData(g.paths)) }));
     this.clip = null;
     if (s.clip) { this.clip = new Path2D(); for (const p of s.clip) this.clip.addPath(new Path2D(pathData([p]))); }
+    this.segments = null;
     this.outlines = new Map(result.regions.map((r) => [r.id, null]));
     this.draw();
   }
@@ -63,16 +64,21 @@ export class Viewer {
     this.start = [e.clientX, e.clientY]; this.moved = false;
     this.dragSplit = this.mode === 'split' && Math.abs(e.clientX - r.left - this.split * this.cw) < 22;
     if (this.cropping) this.cropFrom = this.toImage(e);
+    this.stroke = this.brush && !this.dragSplit && !this.cropping && !this.held && e.button === 0 ? [this.toImage(e)] : null;
+    if (this.stroke) this.draw();
   }
 
   move(e) {
     const p = this.pointers.get(e.pointerId), r = this.canvas.getBoundingClientRect();
+    this.cursorAt = this.toImage(e);
     if (!p) {
+      if (this.brush) this.draw();
       this.canvas.style.cursor = this.cropping ? 'crosshair' : this.mode === 'split' && Math.abs(e.clientX - r.left - this.split * this.cw) < 22 ? 'ew-resize' : this.cursor || 'grab';
       return;
     }
     if (Math.hypot(e.clientX - this.start[0], e.clientY - this.start[1]) > 4) this.moved = true;
     if (this.pointers.size === 2 && this.pan) {
+      this.stroke = null;
       const q = [...this.pointers].find(([id]) => id !== e.pointerId)[1];
       const before = Math.hypot(p[0] - q[0], p[1] - q[1]), after = Math.hypot(e.clientX - q[0], e.clientY - q[1]);
       if (before > 0) this.zoomAt(after / before, (e.clientX + q[0]) / 2 - r.left, (e.clientY + q[1]) / 2 - r.top);
@@ -81,13 +87,15 @@ export class Viewer {
       const x0 = c(Math.min(a, x), this.w), y0 = c(Math.min(b, y), this.h);
       this.crop = { x: x0, y: y0, w: c(Math.max(a, x), this.w) - x0, h: c(Math.max(b, y), this.h) - y0 };
       this.draw();
-    } else if (this.dragSplit) this.setSplit((e.clientX - r.left) / this.cw);
+    } else if (this.stroke) { this.stroke.push(this.toImage(e)); this.draw(); }
+    else if (this.dragSplit) this.setSplit((e.clientX - r.left) / this.cw);
     else if (this.moved && this.pan) { this.x += e.clientX - p[0]; this.y += e.clientY - p[1]; this.fitted = false; this.draw(); }
     this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
   }
 
   up(e, tap) {
-    if (tap && !this.moved && !this.cropping && !this.dragSplit && this.pointers.size === 1) this.onPick?.(this.toImage(e), e);
+    if (this.stroke) { const s = this.stroke; this.stroke = null; if (tap) this.onStroke?.(s); }
+    else if (tap && !this.moved && !this.cropping && !this.dragSplit && this.pointers.size === 1) this.onPick?.(this.toImage(e), e);
     this.pointers.delete(e.pointerId);
     this.dragSplit = false;
   }
@@ -95,9 +103,7 @@ export class Viewer {
   setSplit(v) { this.split = Math.min(0.98, Math.max(0.02, v)); this.draw(); this.onSplit?.(this.split); }
 
   regionAt(x, y) {
-    const r = this.result;
-    if (!r || x < 0 || y < 0 || x >= r.width || y >= r.height) return -1;
-    return r.map[Math.floor((y * r.mapHeight) / r.height) * r.mapWidth + Math.floor((x * r.mapWidth) / r.width)];
+    return this.result ? regionAt(this.result, x, y) : -1;
   }
 
   regionPath(id) {
@@ -124,7 +130,7 @@ export class Viewer {
     for (let y = 0; y < ch; y += 10) for (let x = (y / 10) % 2 ? 10 : 0; x < cw; x += 20) c.fillRect(x, y, 10, 10);
     c.restore();
     const src = () => { view(); c.imageSmoothingEnabled = z < 1; c.drawImage(this.image, 0, 0, this.w, this.h); };
-    const m = this.cropping || !this.items ? 'source' : this.mode;
+    const m = this.cropping || !this.items || this.flip ? 'source' : this.mode;
     if (m === 'source') src();
     else if (m === 'split') {
       const s = this.split * cw;
@@ -135,7 +141,8 @@ export class Viewer {
       c.beginPath(); c.arc(s, ch / 2, 15, 0, 7); c.fill();
       c.strokeStyle = '#fff'; c.lineWidth = 2; c.lineCap = c.lineJoin = 'round'; c.beginPath();
       c.moveTo(s - 4, ch / 2 - 5); c.lineTo(s - 9, ch / 2); c.lineTo(s - 4, ch / 2 + 5); c.moveTo(s + 4, ch / 2 - 5); c.lineTo(s + 9, ch / 2); c.lineTo(s + 4, ch / 2 + 5); c.stroke();
-    } else if (m === 'outline') { view(); this.wires(c, z); } else { view(); this.vector(c, z); }
+    } else if (m === 'segments') { view(); c.imageSmoothingEnabled = false; c.drawImage(this.segmentImage(), 0, 0, this.w, this.h); }
+    else if (m === 'outline') { view(); this.wires(c, z); } else { view(); this.vector(c, z); }
 
     if (this.items && !this.cropping && this.selected.size) {
       view();
@@ -154,12 +161,36 @@ export class Viewer {
         c.fillStyle = k.r > 0 ? '#d92f6b' : '#fff'; c.fill(); c.lineWidth = 2; c.strokeStyle = k.r > 0 ? '#fff' : '#d92f6b'; c.stroke();
       }
     }
+    if (this.brush && !this.cropping) {
+      view();
+      const at = this.cursorAt, s = this.stroke;
+      if (s) { c.lineCap = c.lineJoin = 'round'; c.lineWidth = this.brush.size; c.strokeStyle = this.brush.hex || '#ffffffcc'; c.beginPath(); c.moveTo(...s[0]); for (const q of s) c.lineTo(...q); if (s.length === 1) c.lineTo(s[0][0] + 0.01, s[0][1]); c.stroke(); }
+      if (at) { c.lineWidth = 1.5 / z; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(at[0], at[1], this.brush.size / 2, 0, 7); c.stroke(); }
+    }
+    if (this.mark) {
+      c.setTransform(d, 0, 0, d, 0, 0); c.lineWidth = 3; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(this.mark[0] * z + this.x, this.mark[1] * z + this.y, 26, 0, 7); c.stroke();
+    }
     if (this.cropping && this.crop?.w) {
       const q = this.crop; view();
       c.fillStyle = 'rgba(23,35,31,.55)'; c.beginPath(); c.rect(0, 0, this.w, this.h); c.rect(q.x, q.y, q.w, q.h); c.fill('evenodd');
       c.lineWidth = 2 / z; c.strokeStyle = '#d92f6b'; c.strokeRect(q.x, q.y, q.w, q.h);
     }
   }
+
+  /** The colour map behind the vector, one flat colour per region, with borders between regions. */
+  segmentImage() {
+    if (this.segments) return this.segments;
+    const r = this.result, W = r.mapWidth, H = r.mapHeight, k = document.createElement('canvas');
+    k.width = W; k.height = H;
+    const c = k.getContext('2d'), im = c.createImageData(W, H), px = new Uint32Array(im.data.buffer), col = new Map();
+    for (const g of r.regions) { const p = r.palette[g.color], [R, G, B] = [1, 3, 5].map((i) => parseInt(p.hex.slice(i, i + 2), 16)); col.set(g.id, ((Math.round(p.alpha * 255) << 24) | (B << 16) | (G << 8) | R) >>> 0); }
+    for (let i = 0; i < px.length; i++) px[i] = col.get(r.map[i]) ?? 0;
+    c.putImageData(im, 0, 0);
+    return (this.segments = k);
+  }
+
+  /** Centres an image point at a useful zoom. */
+  goTo(x, y, zoom = 8) { this.zoom = Math.max(this.zoom, zoom); this.x = this.cw / 2 - x * this.zoom; this.y = this.ch / 2 - y * this.zoom; this.fitted = false; this.mark = [x, y]; this.draw(); }
 
   vector(c, z) {
     const s = this.scene, o = s.options;

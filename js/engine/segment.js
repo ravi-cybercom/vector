@@ -1,5 +1,6 @@
 // Turns pixels into connected, single-colour regions.
-import { detectPalette, flatMask, labDist, toLab } from './color.js';
+import { blendShare, detectPalette, exactPalette, flatMask, labDist, paletteMiss, toLab } from './color.js';
+import { mergeRegions, regionColors } from './regions.js';
 
 /** Averages each pixel with similar neighbours: removes JPEG noise and keeps edges. */
 export function denoise(src, w, h, limit) {
@@ -51,6 +52,18 @@ export function upscale2(src, w, h) {
   return out;
 }
 
+/** 2x enlargement for hard-edged art: keeps exact colours and joins diagonal steps. */
+export function upscaleHard(src, w, h) {
+  const px = new Uint32Array(src.buffer.slice(src.byteOffset, src.byteOffset + w * h * 4)), out = new Uint32Array(w * h * 4), W = w * 2;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, p = px[i], u = y ? px[i - w] : p, d = y < h - 1 ? px[i + w] : p, l = x ? px[i - 1] : p, r = x < w - 1 ? px[i + 1] : p, o = y * 2 * W + x * 2;
+    const go = u !== d && l !== r;
+    out[o] = go && l === u ? l : p; out[o + 1] = go && u === r ? r : p;
+    out[o + W] = go && l === d ? l : p; out[o + W + 1] = go && d === r ? r : p;
+  }
+  return new Uint8ClampedArray(out.buffer);
+}
+
 const premul = (c) => [(c[0] * c[3]) / 255, (c[1] * c[3]) / 255, (c[2] * c[3]) / 255, c[3]];
 
 /** Position of p between a (0) and b (1), and its distance from that line. */
@@ -64,7 +77,7 @@ function project(p, a, b) {
 }
 
 function assignLabels(data, w, h, flat, palette) {
-  const n = w * h, labels = new Uint8Array(n);
+  const n = w * h, labels = new Int32Array(n);
   const labs = palette.map((c) => toLab(...c));
   const lut = new Int16Array(1 << 18).fill(-1);
   const nearest = (r, g, b, a) => {
@@ -84,7 +97,7 @@ function assignLabels(data, w, h, flat, palette) {
 
   // An edge pixel is a blend of the colours on each side. Give it to one of those
   // rather than to an unrelated palette colour that happens to look like the blend.
-  const pm = palette.map(premul), src = labels.slice(), R = 3;
+  const pm = palette.map(premul), src = labels.slice(), R = 3, thin = [];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
@@ -96,8 +109,21 @@ function assignLabels(data, w, h, flat, palette) {
           if (flat[j] && !cand.includes(src[j])) cand.push(src[j]);
         }
       }
-      if (cand.length < 2 || cand.includes(src[i])) continue;
+      if (!cand.length) continue;
       const o = i * 4, p = premul([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+      if (cand.length === 1) {
+        // Only one plain colour nearby: a thin stroke that never reaches its full colour.
+        const a = cand[0];
+        let b = -1, be = 40, bt = 0;
+        for (let k = 0; k < pm.length; k++) {
+          if (k === a) continue;
+          const [t, e] = project(p, pm[a], pm[k]);
+          if (t > 0.12 && e / Math.sqrt(t) < be) { be = e / Math.sqrt(t); b = k; bt = t; }
+        }
+        thin.push([i, a, b, bt]);
+        continue;
+      }
+      if (cand.includes(src[i])) continue;
       let best = -1, be = 34;
       for (let a = 0; a < cand.length; a++) for (let b = a + 1; b < cand.length; b++) {
         const [t, e] = project(p, pm[cand[a]], pm[cand[b]]);
@@ -105,6 +131,16 @@ function assignLabels(data, w, h, flat, palette) {
       }
       if (best >= 0) labels[i] = best;
     }
+  }
+  // Faint strokes are judged against their own strongest nearby pixel.
+  const cover = new Float32Array(n);
+  for (const [i, , , t] of thin) cover[i] = t;
+  for (const [i, a, b, t] of thin) {
+    if (b < 0) { labels[i] = a; continue; }
+    const x = i % w, y = (i / w) | 0;
+    let peak = 0;
+    for (let yy = Math.max(0, y - 2); yy <= Math.min(h - 1, y + 2); yy++) for (let xx = Math.max(0, x - 2); xx <= Math.min(w - 1, x + 2); xx++) peak = Math.max(peak, cover[yy * w + xx]);
+    labels[i] = t >= Math.max(0.25, peak * 0.52) ? b : a;
   }
   return labels;
 }
@@ -186,22 +222,126 @@ function cleanup(data, labels, w, h, palette, minArea) {
   }
 }
 
+const DETAIL = { low: { q: 110, area: 30 }, medium: { q: 900, area: 7 }, high: { q: 5000, area: 3 } };
+
 /**
+ * Splits an image into regions.
  * @param {{data:Uint8ClampedArray,width:number,height:number}} image
- * @param {{colors?:number,palette?:number[][],denoise?:number,minArea?:number}} opts
+ * @param {object} opts
+ *   type: auto | photo | blended | hard   (hard = no in-between edge pixels)
+ *   colors: 0 automatic, 2-256 fixed count, 'unlimited' for one colour per region
+ *   palette: [[r,g,b,a?]] to use exactly these colours
+ *   detail: low | medium | high; denoise: 0-3; minArea: smallest region in image pixels
  */
 export function segment(image, opts = {}) {
   let { data, width: w, height: h } = image;
-  const passes = opts.denoise ?? 1;
-  for (let i = 0; i < passes; i++) data = denoise(data, w, h, 14 + i * 8);
-  const palette = opts.palette?.length
-    ? opts.palette.map((c) => (c.length > 3 ? c : [...c, 255]))
-    : detectPalette(data, w, h, flatMask(data, w, h), opts.colors || 0);
-  const scale = w * h <= 1_000_000 ? 2 : 1;
-  if (scale === 2) { data = upscale2(data, w, h); w *= 2; h *= 2; }
-  const labels = assignLabels(data, w, h, flatMask(data, w, h, scale === 2 ? 12 : 20), palette);
-  cleanup(data, labels, w, h, palette, (opts.minArea ?? 4) * scale * scale);
-  return { ...components(labels, w, h), data, width: w, height: h, scale, palette };
+  const n0 = w * h;
+  let type = opts.type || 'auto', palette = opts.palette?.length ? opts.palette.map((c) => (c.length > 3 ? c : [...c, 255])) : null;
+  const detail = DETAIL[opts.detail] || DETAIL.medium;
+  if (type === 'auto' && blendShare(data, w, h) < 0.06 && exactPalette(data, n0)) type = 'hard';
+  let colors = opts.colors || 0, flat;
+
+  if (type === 'hard') {
+    palette ||= (!colors && exactPalette(data, n0)) || detectPalette(data, w, h, new Uint8Array(n0).fill(1), colors === 'unlimited' ? 0 : colors);
+  } else {
+    const passes = opts.denoise ?? 1;
+    for (let i = 0; i < passes; i++) data = denoise(data, w, h, 14 + i * 8);
+    flat = flatMask(data, w, h);
+    const open = !palette && !colors;
+    const guess = open || type === 'auto' ? detectPalette(data, w, h, flat) : null;
+    if (guess) {
+      const miss = paletteMiss(data, n0, flat, guess);
+      if (type === 'auto') type = miss > 0.45 || (flat.reduce((a, b) => a + b, 0) < n0 * 0.72 && miss > 0.15) ? 'photo' : 'blended';
+      if (open && (type === 'photo' || miss > 0.15)) colors = 'unlimited';
+    }
+    if (colors !== 'unlimited') palette ||= open ? guess : detectPalette(data, w, h, flat, colors);
+  }
+  const loose = !palette;
+  const scale = n0 <= (type === 'photo' ? 0 : loose ? 500_000 : 1_000_000) ? 2 : 1;
+  if (scale === 2) { data = type === 'hard' ? upscaleHard(data, w, h) : upscale2(data, w, h); w *= 2; h *= 2; }
+
+  const minArea = (opts.minArea ?? (loose || type === 'photo' ? detail.area : 4)) * scale * scale;
+  let labels;
+  if (loose) {
+    const r = mergeRegions(data, w, h, detail.q);
+    labels = r.labels;
+    cleanup(data, labels, w, h, regionColors(data, labels, w, h, r.count), minArea);
+    // Renumber what is left and measure its colours again.
+    const id = new Map();
+    for (let i = 0; i < labels.length; i++) { let l = id.get(labels[i]); if (l === undefined) id.set(labels[i], (l = id.size)); labels[i] = l; }
+    palette = regionColors(data, labels, w, h, id.size);
+  } else {
+    labels = assignLabels(data, w, h, type === 'hard' ? new Uint8Array(w * h).fill(1) : flatMask(data, w, h, scale === 2 ? 12 : 20), palette);
+    cleanup(data, labels, w, h, palette, minArea);
+  }
+  return { ...components(labels, w, h), labels, data, width: w, height: h, scale, palette, type, unlimited: loose };
+}
+
+/**
+ * Applies retouching to a finished segmentation. Coordinates are image pixels.
+ * paint: brush stroke in a colour; fill: whole region to a colour;
+ * dissolve: split a region between the regions around it.
+ */
+export function retouch(seg, ops) {
+  if (!ops?.length) return seg;
+  const { width: w, height: h, scale: k } = seg, labels = seg.labels.slice(), data = seg.data.slice(), palette = seg.palette.slice();
+  const labelOf = (hex) => {
+    const c = hex ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) : [0, 0, 0];
+    c.push(hex ? 255 : 0);
+    const i = palette.findIndex((p) => p.every((v, j) => v === c[j]));
+    return i >= 0 ? i : palette.push(c) - 1;
+  };
+  const put = (i, l) => { labels[i] = l; data.set(palette[l], i * 4); };
+  const flood = (x, y) => {
+    const s = Math.floor(y * k) * w + Math.floor(x * k), l = labels[s], seen = new Set([s]), out = [s];
+    for (let q = 0; q < out.length; q++) for (const j of around(out[q], w, h)) if (labels[j] === l && !seen.has(j)) { seen.add(j); out.push(j); }
+    return out;
+  };
+  for (const op of ops) {
+    if (op.k === 'paint') {
+      const l = labelOf(op.hex), r = Math.max(0.5, (op.size * k) / 2);
+      const dab = (cx, cy) => {
+        for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(h - 1, cy + r); y++) for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(w - 1, cx + r); x++) if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r) put(y * w + x, l);
+      };
+      op.pts.forEach(([x, y], i) => {
+        const [a, b] = op.pts[Math.max(0, i - 1)], d = Math.hypot(x - a, y - b) * k, m = Math.max(1, Math.ceil(d / Math.max(0.5, r / 2)));
+        for (let j = 1; j <= m; j++) dab((a + ((x - a) * j) / m) * k, (b + ((y - b) * j) / m) * k);
+      });
+      continue;
+    }
+    if (op.x < 0 || op.y < 0 || op.x * k >= w || op.y * k >= h) continue;
+    const area = flood(op.x, op.y);
+    if (op.k === 'fill') { const l = labelOf(op.hex); for (const i of area) put(i, l); continue; }
+    // Dissolve: neighbours grow inward at the same speed until they meet.
+    const own = new Set(area);
+    let front = [];
+    for (const i of area) { const j = around(i, w, h).find((q) => !own.has(q)); if (j !== undefined) front.push([i, labels[j]]); }
+    if (!front.length) continue;
+    while (front.length) {
+      const next = [];
+      for (const [i, l] of front) { if (!own.has(i)) continue; own.delete(i); put(i, l); for (const j of around(i, w, h)) if (own.has(j)) next.push([j, l]); }
+      front = next;
+    }
+  }
+  return { ...seg, ...components(labels, w, h), labels, data, palette };
+}
+
+const around = (i, w, h) => { const x = i % w, o = []; if (x) o.push(i - 1); if (x < w - 1) o.push(i + 1); if (i >= w) o.push(i - w); if (i < w * (h - 1)) o.push(i + w); return o; };
+
+/** Places where same-coloured regions almost touch: often a thin line that broke. In image pixels. */
+export function weakSpots({ comp, label, width: w, height: h, scale: k }) {
+  const cells = new Map(), out = [];
+  const check = (i, j, x, y) => {
+    if (comp[i] === comp[j] || label[comp[i]] !== label[comp[j]]) return;
+    const key = `${Math.floor(x / (8 * k))},${Math.floor(y / (8 * k))}`;
+    if (!cells.has(key)) { cells.set(key, 1); out.push([(x + 0.5) / k, (y + 0.5) / k]); }
+  };
+  for (let y = 0; y < h - 3; y++) for (let x = 0; x < w - 3; x++) {
+    const i = y * w + x;
+    check(i, i + w + 1, x + 0.5, y + 0.5); check(i + 1, i + w, x + 0.5, y + 0.5);
+    for (let d = 2; d <= (k === 2 ? 3 : 2); d++) { check(i, i + d, x + d / 2, y); check(i, i + d * w, x, y + d / 2); }
+  }
+  return out.slice(0, 400);
 }
 
 export { premul, project };

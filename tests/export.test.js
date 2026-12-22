@@ -42,8 +42,9 @@ test('each shared edge is drawn once', () => {
   assert.ok(buildScene(r, { format: 'svg', drawStyle: 'shapes' }).groups[0].items.length === r.regions.length);
 });
 test('hidden and recoloured parts', () => {
-  const bg = Object.fromEntries(r.background.regions.map((i) => [i, null]));
-  assert.doesNotMatch(svg({}, { regions: bg }), /#ffffff/);
+  assert.doesNotMatch(svg({}, { hidden: r.background.regions }), /#ffffff/);
+  assert.match(svg({}, { regions: [{ x: 110, y: 40, hex: '#abcdef' }] }), /#abcdef/);
+  assert.match(svg({}, { alpha: { 1: 0.5 } }), /fill-opacity="0.5"/);
   assert.match(svg({}, { palette: { 1: '#123456' } }), /#123456/);
 });
 test('grouping', () => { for (const g of ['color', 'parent', 'layer']) assert.ok(buildScene(r, { format: 'svg', groupBy: g }).groups.length > 1, g); });

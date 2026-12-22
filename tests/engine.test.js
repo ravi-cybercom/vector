@@ -67,9 +67,36 @@ test('colour count, corner rounding and merging', () => {
   const plain = vectorize(img), round = vectorize(img, { cornerRadius: 3 });
   const segs = (r) => r.chains.reduce((a, c) => a + c.path.segs.length, 0);
   assert.ok(segs(round) > segs(plain));
-  const ids = plain.regions.filter((g) => ['#fac800', '#5a1478'].includes(plain.palette[g.color].hex)).map((g) => g.id);
-  assert.equal(vectorize(img, { merges: [ids] }).regions.length, plain.regions.length - 1);
+  assert.equal(vectorize(img, { merges: [[[100, 110], [140, 110]]] }).regions.length, plain.regions.length - 1);
 });
 test('one flat colour and tiny images do not fail', () => {
   for (const [w, h] of [[1, 1], [2, 3], [40, 40]]) assert.equal(vectorize(render(w, h, () => [9, 9, 9])).regions.length, 1);
+});
+
+const count = (r) => r.regions.length;
+test('hard-edged art is recognised and stays smooth', () => {
+  const r = vectorize(render(120, 90, (x, y) => (Math.hypot(Math.floor(x) - 45, Math.floor(y) - 45) < 34 ? [220, 30, 30] : [255, 255, 255]), 1));
+  assert.equal(r.type, 'hard'); assert.equal(count(r), 2);
+  const c = prims(r).find((s) => s.kind === 'circle');
+  assert.ok(c, 'circle found'); near(c.r, 34, 0.6);
+});
+test('gradients get many colours; detail changes how many', () => {
+  const g = render(160, 120, (x, y) => [x * 1.5, 80 + y, 220 - x], 2);
+  const n = ['low', 'medium', 'high'].map((detail) => { const r = vectorize(g, { detail }); assert.ok(r.unlimited); return count(r); });
+  assert.ok(n[0] < n[1] && n[1] < n[2], n.join());
+});
+test('own palette is used exactly', () => {
+  const r = vectorize(shapesImage(), { palette: [[255, 255, 255], [0, 0, 0]] });
+  assert.deepEqual(r.palette.map((c) => c.hex), ['#ffffff', '#000000']);
+});
+test('retouching: a brush joins shapes, dissolve removes one', () => {
+  const two = render(100, 60, (x, y) => (y > 20 && y < 40 && ((x > 10 && x < 45) || (x > 55 && x < 90)) ? [0, 0, 0] : [255, 255, 255]));
+  assert.equal(count(vectorize(two)), 3);
+  assert.equal(count(vectorize(two, { retouch: [{ k: 'paint', hex: '#000000', size: 8, pts: [[40, 30], [60, 30]] }] })), 2);
+  assert.equal(count(vectorize(two, { retouch: [{ k: 'dissolve', x: 25, y: 30 }] })), 2);
+  assert.equal(count(vectorize(two, { retouch: [{ k: 'fill', hex: '#ffffff', x: 25, y: 30 }] })), 2);
+});
+test('weak spots flag a broken line', () => {
+  const r = vectorize(render(80, 40, (x, y) => (y > 18 && y < 22 && x > 5 && x < 75 && !(x > 40 && x < 41) ? [0, 0, 0] : [255, 255, 255]), 1));
+  assert.ok(count(r) === 2 || r.weak.length > 0);
 });

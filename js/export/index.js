@@ -3,7 +3,7 @@ import { toSVG } from './svg.js';
 import { toEPS, toPDF } from './print.js';
 import { toDXF } from './dxf.js';
 
-const TYPES = { svg: 'image/svg+xml', eps: 'application/postscript', pdf: 'application/pdf', dxf: 'image/vnd.dxf', png: 'image/png' };
+const TYPES = { svg: 'image/svg+xml', eps: 'application/postscript', pdf: 'application/pdf', ai: 'application/pdf', dxf: 'image/vnd.dxf', png: 'image/png' };
 
 async function toPNG(result, options, edits) {
   // PNG is drawn larger than the source by the chosen factor.
@@ -24,7 +24,7 @@ async function toPNG(result, options, edits) {
 export async function exportFile(result, options, edits) {
   if (options.format === 'png') return toPNG(result, options, edits);
   const scene = buildScene(result, options, edits);
-  const body = { svg: toSVG, eps: toEPS, pdf: toPDF, dxf: toDXF }[options.format](scene);
+  const body = { svg: toSVG, eps: toEPS, pdf: toPDF, ai: toPDF, dxf: toDXF }[options.format](scene);
   return new Blob([await body], { type: TYPES[options.format] });
 }
 
