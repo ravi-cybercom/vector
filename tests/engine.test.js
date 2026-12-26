@@ -217,3 +217,22 @@ test('a later stroke keeps what was judged about the whole picture', () => {
   const left = (t) => t.regions.filter((g) => t.palette[g.color].alpha > 0).map((g) => t.chains[g.outer[0] >> 1].path).filter((p) => p.x < 90 && p.y < 60).map((p) => [p.x, p.y]).sort();
   assert.deepEqual(left(r), left(first));
 });
+
+test('a solid shape with pixel steps gets even edges and sharp corners', () => {
+  // A slanted block with stepped edges, among stepped hairlines.
+  const w = 140, h = 120, data = new Uint8ClampedArray(w * h * 4).fill(255), P = [[20, 65], [100, 82], [94, 114], [14, 97]];
+  const inside = (x, y) => P.every((p, i) => { const q = P[(i + 1) % 4]; return (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) >= 0; });
+  const line = (x, y) => x > 10 && x < 128 && [0, 6, 12].some((k) => y === Math.round(6 + k + x * 0.35));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let c = 0;
+    for (let k = 0; k < 64; k++) { const u = x + (k % 8 + 0.5) / 8, v = y + ((k >> 3) + 0.5) / 8; if (line(x, y) || inside(u, v)) c++; }
+    data.fill(255 - 255 * Math.max(0, Math.min(1, (c / 64 - 0.5) * 2 + 0.5)), (y * w + x) * 4, (y * w + x) * 4 + 3);
+  }
+  const r = vectorize({ data, width: w, height: h }, { type: 'ink' });
+  assert.ok(r.traits.steps, JSON.stringify(r.traits));
+  const block = r.regions.filter((g) => r.palette[g.color].alpha > 0).sort((a, b) => b.area - a.area)[0], path = r.chains[block.outer[0] >> 1].path;
+  const off = ([x, y]) => Math.min(...P.map((p, i) => { const q = P[(i + 1) % 4], dx = q[0] - p[0], dy = q[1] - p[1], t = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy))); return Math.hypot(x - p[0] - t * dx, y - p[1] - t * dy); }));
+  const pts = samplePath(path, 0.5);
+  for (const p of pts) assert.ok(off(p) < 0.3, `edge ${off(p)} from true at ${p}`);
+  for (const c of P) near(Math.min(...pts.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))), 0, 0.4, 'corner');
+});

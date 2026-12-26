@@ -517,6 +517,18 @@ function darkOnLight(pair) {
   return pair && (tone(pair[1]) < tone(pair[0]) ? pair : [pair[1], pair[0]]);
 }
 
+/** Darkens the grey pixels of thin lines. Beside a solid area they are left alone, as they already say where its edge is. */
+function firmLines(t, w, h) {
+  const solid = new Uint8Array(t.length);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    let full = true;
+    for (let dy = -1; dy <= 1 && full; dy++) for (let dx = -1; dx <= 1; dx++) if (t[(y + dy) * w + x + dx] < 0.8) { full = false; break; }
+    if (!full) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h) solid[(y + dy) * w + x + dx] = 1;
+  }
+  return t.map((v, i) => (solid[i] ? v : v ** 0.7));
+}
+
 function lineArt(data, w, h, pair, type, opts, judge) {
   // A drawing in one dark colour is read as it is; in a coloured picture the lines have to be found first.
   const plain = pair ? null : darkOnLight(twoTone(data, w, h)), both = pair || plain;
@@ -525,12 +537,15 @@ function lineArt(data, w, h, pair, type, opts, judge) {
   if (noisy || clean > 1) for (let i = 0; i < clean; i++) data = denoise(data, w, h, 1 + i * 0.5);
   const n = w * h, palette = pair || [[0, 0, 0, 0], [0, 0, 0, 255]];
   let t = inkShare(data, w, h, { pair: both, level: pair ? 50 : opts.inkLevel });
-  if (!noisy) t = joinThin(t, w, h, !hard && judge('stepped', () => stepped(t, w, h)));
+  const steps = !hard && !noisy && judge('stepped', () => stepped(t, w, h));
+  // Sharpening leaves the grey rim of thin lines too light, which would thin or break them.
+  if (steps) t = firmLines(t, w, h);
+  if (!noisy) t = joinThin(t, w, h, steps);
   if (hard) t = guardThin(t, w, h);
   // Dots are part of a drawing, so only marks too small to be drawn on purpose go.
   const speck = opts.detail === 'high' ? 0.4 : opts.detail === 'low' ? 8 : !both ? 3 : hard ? 2 : noisy ? 1.5 : 0.7;
-  const how = hard ? { soft: 0.95 } : clean > 2 ? { soft: 0.7 } : noisy || clean > 1 ? { rounds: 4, calm: 1.6 } : {};
-  return finish({ a: new Int32Array(n), b: new Int32Array(n).fill(1), t }, w, h, how, opts.minArea ?? speck, { palette, type: type === 'auto' ? 'blended' : type, hard, unlimited: false, rough: noisy || clean > 1 });
+  const how = hard ? { soft: 0.95 } : clean > 2 ? { soft: 0.7 } : noisy || clean > 1 ? { rounds: 4, calm: 1.6 } : steps ? { calm: 1.6 } : {};
+  return finish({ a: new Int32Array(n), b: new Int32Array(n).fill(1), t }, w, h, how, opts.minArea ?? speck, { palette, type: type === 'auto' ? 'blended' : type, hard, jagged: steps, unlimited: false, rough: noisy || clean > 1 });
 }
 
 /**

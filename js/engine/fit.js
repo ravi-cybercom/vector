@@ -26,7 +26,7 @@ function intersect(p, q) {
 }
 
 /** Finds sharp corners. Returns [{i, x, y}] with x,y at the meeting point of both sides. */
-export function findCorners(pts, closed, win, minAngle, keep = 0.62, slack = 3) {
+export function findCorners(pts, closed, win, minAngle, keep = 0.62, slack = 3, arms = null) {
   const n = pts.length, at = (i) => pts[((i % n) + n) % n];
   if (n < 6) return [];
   const side = (i, dir, len) => {
@@ -49,13 +49,41 @@ export function findCorners(pts, closed, win, minAngle, keep = 0.62, slack = 3) 
     const p = fitLine(a, 0, a.length - 1), q = fitLine(b, 0, b.length - 1);
     return { v: Math.acos(Math.max(-1, Math.min(1, p.dx * q.dx + p.dy * q.dy))), p, q };
   };
+  const bend = (a) => { const l = fitLine(a, 0, a.length - 1); let e = 0; for (const p of a) e = Math.max(e, Math.abs((p[0] - l.x) * l.dy - (p[1] - l.y) * l.dx)); return e; };
+  // The end of a narrow slot, whose sides run on side by side, is round and not a corner.
+  const capped = (i) => {
+    const gap = (len) => {
+      const a = side(i, -1, len), b = side(i, 1, len);
+      if (!a || !b) return Infinity;
+      const p = a[a.length - 1], q = b[b.length - 1];
+      return Math.min(...b.map((r) => hyp(r[0] - p[0], r[1] - p[1])), ...a.map((r) => hyp(r[0] - q[0], r[1] - q[1])));
+    };
+    const far = gap(arms.len * 1.5);
+    return far < arms.slot && far < gap(arms.len * 0.8) * 1.45;
+  };
   const big = pts.map((_, i) => angle(i, win)), cand = [];
   for (let i = 0; i < n; i++) {
     const A = big[i];
     if (!A || A.v < minAngle) continue;
     const s = angle(i, win * 0.5);
     // On a smooth bend the turn halves with the window; at a corner it stays.
-    if (!s || s.v < A.v * keep) continue;
+    if (!s || (!arms && s.v < A.v * keep)) continue;
+    // Among pixel steps, only a corner between two long straight sides is certain.
+    if (arms) {
+      // The tip itself is always blunted, so the sides are read from a little further out.
+      const arm = (dir) => { const a = side(i, dir, arms.len)?.filter((p) => hyp(p[0] - pts[i][0], p[1] - pts[i][1]) > arms.from); return a?.length > 3 ? a : null; }, a = arm(-1), b = arm(1);
+      if (!a || !b || bend(a) > arms.bend || bend(b) > arms.bend) continue;
+      a.reverse();
+      if (capped(i)) continue;
+      A.p = fitLine(a, 0, a.length - 1); A.q = fitLine(b, 0, b.length - 1);
+      A.v = Math.acos(Math.max(-1, Math.min(1, A.p.dx * A.q.dx + A.p.dy * A.q.dy)));
+      if (A.v < minAngle) continue;
+      // Blur takes only so much off a corner, more off an acute one. A tip further out than that is a round bend.
+      // A pen line is seldom that sharp where it bends, so there the limit is lower.
+      const m = a[a.length >> 1], r = b[b.length >> 1], line = arms.thin(m, -A.p.dy, A.p.dx) && arms.thin(r, -A.q.dy, A.q.dx);
+      const X = intersect(A.p, A.q), most = (line ? arms.bent : arms.blunt) / Math.max(0.2, Math.cos(A.v / 2));
+      if (!X || hyp(X[0] - pts[i][0], X[1] - pts[i][1]) > most) continue;
+    }
     cand.push({ i, score: A.v + s.v, A });
   }
   cand.sort((a, b) => b.score - a.score);
@@ -210,12 +238,42 @@ export function smooth(pts, reach, closed) {
   });
 }
 
+/**
+ * Finds the calmest course that stays within `most` of every point. Pixel steps are smaller
+ * than that and disappear; bends and shapes are larger and stay.
+ */
+export function steady(pts, { reach, near, most, limit }, closed) {
+  const n = pts.length, fine = smooth(pts, near, closed), wide = smooth(pts, reach, closed);
+  let q = pts;
+  for (let k = 0; k < 10; k++) q = smooth(q, reach, closed).map((p, i) => {
+    const dx = p[0] - pts[i][0], dy = p[1] - pts[i][1], d = hyp(dx, dy);
+    return d > most ? [pts[i][0] + (dx / d) * most, pts[i][1] + (dy / d) * most] : p;
+  });
+  q = smooth(q, near * 1.5, closed);
+  // Small shapes would lose their form to so long a view: there only the fine smoothing counts.
+  const off = wide.map((p, i) => hyp(p[0] - fine[i][0], p[1] - fine[i][1])), r = Math.round(reach * 0.6);
+  return q.map((p, i) => {
+    let far = 0;
+    for (let j = -r; j <= r; j++) { const k = closed ? (((i + j) % n) + n) % n : i + j; if (k >= 0 && k < n && off[k] > far) far = off[k]; }
+    const f = Math.min(1, Math.max(0, (limit - far) / (limit * 0.3)));
+    return [fine[i][0] + (p[0] - fine[i][0]) * f, fine[i][1] + (p[1] - fine[i][1]) * f];
+  });
+}
+/** Leaves out the blunted points beside a corner, which would bend the sides on their way to the tip. */
+const trim = (run, o) => {
+  if (!o.arms) return run;
+  const a = run[0], b = run[run.length - 1], near = (p, q) => hyp(p[0] - q[0], p[1] - q[1]) < o.arms.from, out = run.filter((p, i) => !i || i === run.length - 1 || (!(a.tip && near(p, a)) && !(b.tip && near(p, b))));
+  return out.length > 4 ? out : run;
+};
+const tip = (c) => Object.assign([c.x, c.y], { tip: true });
+const calm = (pts, o, closed) => (o.steady ? steady(pts, o.steady, closed) : smooth(pts, o.smooth, closed));
+
 /** Fits an open run of points: corners first, then the stretches between them. */
 export function fitOpen(pts, o, ta, tb) {
-  const cs = findCorners(pts, false, o.win, o.cornerAngle, o.keep, o.slack);
+  const cs = findCorners(pts, false, o.win, o.cornerAngle, o.keep, o.slack, o.arms);
   if (o.plan) {
     const at = [{ i: 0, x: pts[0][0], y: pts[0][1] }, ...cs, { i: pts.length - 1, x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] }];
-    const runs = at.slice(1).map((e, k) => smooth([[at[k].x, at[k].y], ...pts.slice(at[k].i + 1, e.i), [e.x, e.y]], o.smooth));
+    const runs = at.slice(1).map((e, k) => calm(trim([k ? tip(at[k]) : [at[k].x, at[k].y], ...pts.slice(at[k].i + 1, e.i), k < cs.length ? tip(e) : [e.x, e.y]], o), o));
     const p = buildPath(runs, o, { ta, tb, skipA: o.nodeSkip, skipB: o.nodeSkip });
     if (p && follows(p, runs.flat(), o.tol * 2.5)) return p;
   }
@@ -223,16 +281,16 @@ export function fitOpen(pts, o, ta, tb) {
   let from = 0, start = pts[0];
   for (let k = 0; k <= cs.length; k++) {
     const c = cs[k], end = c ? [c.x, c.y] : pts[pts.length - 1], to = c ? c.i : pts.length - 1;
-    path.segs.push(...fitPiece(smooth([start, ...pts.slice(from + 1, to), end], o.smooth), o.tol, o.reach, k === 0 ? ta : null, c ? null : tb, o.arcs, k === 0 ? o.nodeSkip : undefined, c ? undefined : o.nodeSkip));
+    path.segs.push(...fitPiece(calm([start, ...pts.slice(from + 1, to), end], o), o.tol, o.reach, k === 0 ? ta : null, c ? null : tb, o.arcs, k === 0 ? o.nodeSkip : undefined, c ? undefined : o.nodeSkip));
     if (c) { path.corners.push(path.segs.length - 1); start = end; from = c.i; }
   }
   return path;
 }
 
 export function fitClosed(pts, o) {
-  const n = pts.length, cs = findCorners(pts, true, o.win, o.cornerAngle, o.keep, o.slack);
+  const n = pts.length, cs = findCorners(pts, true, o.win, o.cornerAngle, o.keep, o.slack, o.arms);
   if (!cs.length) {
-    pts = smooth(pts, o.smooth, true);
+    pts = calm(pts, o, true);
     if (o.plan) {
       const s = calmPoint(pts, o), run = [...pts.slice(s), ...pts.slice(0, s)], m = fitLine([...run.slice(-5), ...run.slice(0, 6)], 0, Math.min(10, 2 * n - 1));
       const p = buildPath([[...run, run[0]]], o, { loop: true, ta: [m.dx, m.dy], tb: [-m.dx, -m.dy] });
@@ -243,10 +301,10 @@ export function fitClosed(pts, o) {
     return { x: pts[0][0], y: pts[0][1], segs, corners: [], closed: true };
   }
   const runs = cs.map((c, k) => {
-    const d = cs[(k + 1) % cs.length], run = [[c.x, c.y]], stop = k === cs.length - 1 ? d.i + n : d.i;
+    const d = cs[(k + 1) % cs.length], run = [tip(c)], stop = k === cs.length - 1 ? d.i + n : d.i;
     for (let i = c.i + 1; i < stop; i++) run.push(pts[i % n]);
-    run.push([d.x, d.y]);
-    return smooth(run, o.smooth);
+    run.push(tip(d));
+    return calm(trim(run, o), o);
   });
   if (o.plan) { const p = buildPath(runs, o, { closed: true }); if (p && follows(p, runs.flat(), o.tol * 2.5)) return p; }
   const path = { x: cs[0].x, y: cs[0].y, segs: [], corners: [], closed: true };

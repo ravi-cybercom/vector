@@ -115,6 +115,19 @@ function wobble(chains, scale) {
   return all.length > 60 ? all.sort((a, b) => a - b)[all.length >> 1] / scale : 0;
 }
 
+/** Whether the shape on either side of a border point is only a line, two pixels or so across. */
+function thinAt([px, py], nx, ny, comp, w, h, scale) {
+  for (const side of [1, -1]) {
+    let first = -1;
+    for (let d = 0.6; d < 2.8; d += 0.4) {
+      const x = Math.floor(px + nx * side * d * scale), y = Math.floor(py + ny * side * d * scale);
+      if (x < 0 || y < 0 || x >= w || y >= h) break;
+      if (first < 0) first = comp[y * w + x]; else if (comp[y * w + x] !== first) return true;
+    }
+  }
+  return false;
+}
+
 /** Is much of this border the side of something only a pixel or two wide? */
 function narrow({ raw, loop }, { comp }, w, h, scale) {
   const n = raw.length, s = Math.max(2, Math.round(scale * 1.5));
@@ -124,15 +137,7 @@ function narrow({ raw, loop }, { comp }, w, h, scale) {
     if (l < s * 0.5) continue;
     const nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l;
     seen++;
-    for (const side of [1, -1]) {
-      let first = -1, cut = false;
-      for (let d = 0.6; d < 2.8; d += 0.4) {
-        const x = Math.floor(p[0] + nx * side * d * scale), y = Math.floor(p[1] + ny * side * d * scale);
-        if (x < 0 || y < 0 || x >= w || y >= h) break;
-        if (first < 0) first = comp[y * w + x]; else if (comp[y * w + x] !== first) { cut = true; break; }
-      }
-      if (cut) { slim++; break; }
-    }
+    if (thinAt(p, nx, ny, comp, w, h, scale)) slim++;
   }
   return seen > 3 && slim > seen * 0.25;
 }
@@ -164,10 +169,10 @@ export function fitGraph(g, seg, opts) {
     nodeSkip: fine ? 0.9 * scale : 1.4 * scale + 0.4, skip: 0.6 * scale, plan: !photo, keep: 0.76, smooth: (hard ? (seg.few ? 4 : 9) : photo ? 0 : fine ? 0.7 : 2.5) * scale,
   };
   // Sharpened or reduced art has pixel steps left in its borders. They are evened out, and only clear corners count.
-  const steps = fine && (seg.like?.steps ?? wobble(g.chains, scale) > 0.072);
+  const steps = fine && (seg.like?.steps ?? (!!seg.jagged || wobble(g.chains, scale) > 0.072));
   if (seg.traits && fine) seg.traits.steps = steps;
   const close = { tol: base * 0.5 * scale, win: 3 * scale, smooth: 0, reach: 1.5 * scale, cornerAngle: Math.max(o.cornerAngle, 1.08), skip: 0.3 * scale, slack: 0.25 * scale };
-  if (steps) Object.assign(o, close);
+  if (steps) Object.assign(o, close, { steady: { reach: 6 * scale, near: 1.2 * scale, most: 0.3 * scale, limit: 0.6 * scale }, arms: { from: 1.2 * scale, len: 5 * scale, bend: 0.3 * scale, slot: 4.5 * scale, blunt: 0.7 * scale, bent: 0.3 * scale, thin: (p, nx, ny) => thinAt(p, nx, ny, seg.comp, w, h, scale) }, slack: 1.5 * scale, cornerAngle: Math.max(o.cornerAngle, 0.85), win: 3 * scale, tol: base * 0.5 * scale });
   // Beside a junction three colours blend, which misplaces points: those are skipped.
 
   // Move each junction to where its borders really meet.
@@ -217,7 +222,7 @@ export function fitGraph(g, seg, opts) {
     let pts = relax(c.raw, c.loop, photo ? 4 : 1);
     // A loose fit would cut lines a pixel or two wide, so in hard-edged art those get a close one.
     const slim = hard && !seg.few && narrow(c, seg, w, h, scale), dot = (steps || slim) && c.loop && c.raw.length < 14 * scale, own = slim ? { ...o, ...close } : o;
-    if (steps) pts = steady(pts, scale, c.loop);
+    if (steps) pts = smooth(pts, 1.2 * scale, c.loop);
     if (slim) pts = steady(pts, scale, c.loop, 0.6, [3, 6, 9]);
     if (c.loop) {
       c.path = (opts.shapes !== false && fitShape(pts, o.whole)) || null;
