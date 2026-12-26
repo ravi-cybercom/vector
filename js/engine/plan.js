@@ -200,7 +200,7 @@ export function buildPath(runs, o, { closed = false, loop = false, ta = null, tb
     if (m) {
       if (q.fillet) at = q.fillet.B;
       else if (m.fillet) at = m.fillet.A;
-      else if (q.line && m.line && m !== q) { const x = cross(q.line, m.line); at = x && hyp(x[0] - k[0], x[1] - k[1]) < (q.sharp ? 4 : 2) ? x : k; } else if (q.line) at = onLine(q.line, k);
+      else if (q.line && m.line && m !== q) { const x = cross(q.line, m.line); at = x && hyp(x[0] - k[0], x[1] - k[1]) < (q.sharp ? o.slack ?? 4 : 2) ? x : k; } else if (q.line) at = onLine(q.line, k);
       else if (m.line) at = onLine(m.line, k);
       if (hyp(at[0] - k[0], at[1] - k[1]) > 6 && !q.fillet && !m.fillet) at = k;
     }

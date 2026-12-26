@@ -178,3 +178,33 @@ test('an enlarged, soft picture is read at its real size and drawn at full size'
   assert.equal(c?.kind, 'circle');
   near(c.cx, 450, 0.5); near(c.cy, 350, 0.5); near(c.r, 250, 0.7);
 });
+
+// Black drawing on a clear ground: rows of dots, with faint grain in a solid bar.
+const dotted = () => {
+  const w = 160, h = 90, data = new Uint8ClampedArray(w * h * 4);
+  const put = (x, y, a) => { data[(y * w + x) * 4 + 3] = a; };
+  for (let y = 6; y < 60; y += 9) for (let x = 6; x < 150; x += 9) { put(x, y, 255); put(x + 1, y, 230); put(x, y + 1, 240); put(x + 1, y + 1, 255); }
+  for (let y = 66; y < 84; y++) for (let x = 5; x < 155; x++) { put(x, y, 255); const v = (x * 7 + y * 13) % 11; data.fill(v, (y * w + x) * 4, (y * w + x) * 4 + 3); }
+  return { data, width: w, height: h };
+};
+const inked = (r) => r.regions.filter((g) => r.palette[g.color].alpha > 0).length;
+
+test('small dots survive when only the black lines are wanted', () => {
+  for (const type of ['ink', 'auto']) assert.equal(inked(vectorize(dotted(), { type })), 97, type);
+});
+
+test('the detail setting decides how small a mark may be in drawings', () => {
+  assert.equal(inked(vectorize(dotted(), { type: 'ink', detail: 'high' })), 97);
+  assert.equal(inked(vectorize(dotted(), { type: 'ink', detail: 'low' })), 1);
+  assert.equal(inked(vectorize(dotted(), { type: 'ink', detail: 'low', minArea: 1 })), 97);
+});
+
+test('a slanted hairline with pixel steps and faint spots stays one line', () => {
+  const w = 120, h = 80, data = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let x = 8; x < 110; x++) for (let k = 0; k < 2; k++) {
+    const y = Math.round(10 + x * 0.55) + k * 12, v = x % 13 === 0 ? 170 : 0;
+    data.fill(v, (y * w + x) * 4, (y * w + x) * 4 + 3);
+  }
+  const r = vectorize({ data, width: w, height: h }, { type: 'ink' });
+  assert.equal(inked(r), 2);
+});

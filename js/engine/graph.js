@@ -1,6 +1,6 @@
 // Boundary graph: every border between two regions is one chain, fitted once
 // and shared, so neighbouring shapes meet exactly.
-import { fitClosed, fitLine, fitOpen, fitShape, fitStar, fitSymmetric } from './fit.js';
+import { fitClosed, fitLine, fitOpen, fitShape, fitStar, fitSymmetric, smooth } from './fit.js';
 import { roundCorner } from './curves.js';
 
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
@@ -103,16 +103,70 @@ function relax(raw, loop, times = 1) {
   return out;
 }
 
+/** How far borders waver around their own smoothed course, in image pixels: the median over all points. */
+function wobble(chains, scale) {
+  const all = [];
+  for (const c of chains) {
+    if (c.left < 0 || c.right < 0 || c.raw.length < 24 * scale) continue;
+    const p = relax(c.raw, c.loop), q = smooth(p, 3 * scale, c.loop), r = smooth(p, 7 * scale, c.loop);
+    // Only stretches that run steadily tell: elsewhere the smoothed course itself is off.
+    for (let i = 0; i < p.length; i += 3) if (Math.hypot(q[i][0] - r[i][0], q[i][1] - r[i][1]) < 0.12 * scale) all.push(Math.hypot(p[i][0] - q[i][0], p[i][1] - q[i][1]));
+  }
+  return all.length > 60 ? all.sort((a, b) => a - b)[all.length >> 1] / scale : 0;
+}
+
+/** Is much of this border the side of something only a pixel or two wide? */
+function narrow({ raw, loop }, { comp }, w, h, scale) {
+  const n = raw.length, s = Math.max(2, Math.round(scale * 1.5));
+  let seen = 0, slim = 0;
+  for (let i = loop ? 0 : s; i < (loop ? n : n - s); i += scale) {
+    const p = raw[i], a = raw[(i - s + n) % n], b = raw[(i + s) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l < s * 0.5) continue;
+    const nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l;
+    seen++;
+    for (const side of [1, -1]) {
+      let first = -1, cut = false;
+      for (let d = 0.6; d < 2.8; d += 0.4) {
+        const x = Math.floor(p[0] + nx * side * d * scale), y = Math.floor(p[1] + ny * side * d * scale);
+        if (x < 0 || y < 0 || x >= w || y >= h) break;
+        if (first < 0) first = comp[y * w + x]; else if (comp[y * w + x] !== first) { cut = true; break; }
+      }
+      if (cut) { slim++; break; }
+    }
+  }
+  return seen > 3 && slim > seen * 0.25;
+}
+
+/** Evens out pixel steps: every stretch takes the longest smoothing that still follows it. */
+function steady(p, scale, loop, limit = 0.34, reaches = [2.5, 5]) {
+  const n = p.length, near = smooth(p, 1.2 * scale, loop);
+  let out = near;
+  for (const reach of reaches) {
+    const far = smooth(p, reach * scale, loop), r = Math.round(reach * scale * 0.7), off = far.map((q, i) => Math.hypot(q[0] - near[i][0], q[1] - near[i][1]) / scale);
+    out = out.map((q, i) => {
+      let most = 0;
+      for (let j = -r; j <= r; j++) { const k = loop ? (i + j + n * 9) % n : i + j; if (k >= 0 && k < n) most = Math.max(most, off[k]); }
+      const f = Math.min(1, Math.max(0, (limit - most) / (limit * 0.35)));
+      return [q[0] + (far[i][0] - q[0]) * f, q[1] + (far[i][1] - q[1]) * f];
+    });
+  }
+  return out;
+}
+
 export function fitGraph(g, seg, opts) {
   const scale = seg.scale * (seg.by ?? 1), w = g.width, h = g.height;
   // Hard-edged art has pixel steps half a pixel deep, so it needs a looser fit.
-  const hard = seg.type === 'hard', photo = seg.type === 'photo';
+  const hard = seg.type === 'hard' || !!seg.hard, photo = seg.type === 'photo';
   const base = opts.tolerance ?? 0.3, fine = !hard && !photo && !seg.rough;
   const tol = (hard ? (seg.few ? Math.max(base * 1.33, 0.4) : Math.max(base, 0.62)) : photo ? Math.max(base, 0.5) : fine ? base * 0.45 : base * 0.6) * scale;
   const o = {
     tol, whole: Math.max(tol, base * scale), win: (hard ? 6 : photo ? 5 : fine ? 1.9 : 2.8) * scale, reach: (hard ? 5 : fine ? 1.0 : 3) * scale, cornerAngle: ((opts.cornerAngle ?? 48) * Math.PI) / 180, arcs: opts.arcs !== false,
     nodeSkip: fine ? 0.9 * scale : 1.4 * scale + 0.4, skip: 0.6 * scale, plan: !photo, keep: 0.76, smooth: (hard ? (seg.few ? 4 : 9) : photo ? 0 : fine ? 0.7 : 2.5) * scale,
   };
+  // Sharpened or reduced art has pixel steps left in its borders. They are evened out, and only clear corners count.
+  const steps = fine && wobble(g.chains, scale) > 0.072;
+  const close = { tol: base * 0.5 * scale, win: 3 * scale, smooth: 0, reach: 1.5 * scale, cornerAngle: Math.max(o.cornerAngle, 1.08), skip: 0.3 * scale, slack: 0.25 * scale };
+  if (steps) Object.assign(o, close);
   // Beside a junction three colours blend, which misplaces points: those are skipped.
 
   // Move each junction to where its borders really meet.
@@ -159,21 +213,26 @@ export function fitGraph(g, seg, opts) {
       c.path = { x: c.a.x, y: c.a.y, segs: [{ t: 'L', x: e[0], y: e[1] }], corners: [], frame: true };
       continue;
     }
-    const pts = relax(c.raw, c.loop, photo ? 4 : 1);
+    let pts = relax(c.raw, c.loop, photo ? 4 : 1);
+    // A loose fit would cut lines a pixel or two wide, so in hard-edged art those get a close one.
+    const slim = hard && !seg.few && narrow(c, seg, w, h, scale), dot = (steps || slim) && c.loop && c.raw.length < 14 * scale, own = slim ? { ...o, ...close } : o;
+    if (steps) pts = steady(pts, scale, c.loop);
+    if (slim) pts = steady(pts, scale, c.loop, 0.6, [3, 6, 9]);
     if (c.loop) {
       c.path = (opts.shapes !== false && fitShape(pts, o.whole)) || null;
+      if (dot && c.path && !/circle|ellipse/.test(c.path.prim?.kind)) c.path = null; // Too small to tell a square from a dot.
       if (!c.path) {
-        const free = fitClosed(pts, o);
-        c.path = (opts.shapes !== false && fitStar(free, tol)) || (opts.symmetry !== false && pts.length > 24 && fitSymmetric(pts, o)) || free;
+        const free = fitClosed(pts, dot ? { ...own, cornerAngle: 9 } : own);
+        c.path = (opts.shapes !== false && fitStar(free, own.tol)) || (opts.symmetry !== false && pts.length > 24 && fitSymmetric(pts, own)) || free;
       }
-      if (c.path.segs.length < 2 && c.path.segs[0]?.t !== 'C') c.path = fitClosed(pts, { ...o, cornerAngle: 9 });
+      if (c.path.segs.length < 2 && c.path.segs[0]?.t !== 'C') c.path = fitClosed(pts, { ...own, cornerAngle: 9 });
     } else {
       const s = [c.a.x, c.a.y], e = [c.b.x, c.b.y], far = (d) => pts.filter((p) => Math.hypot(p[0] - s[0], p[1] - s[1]) > d && Math.hypot(p[0] - e[0], p[1] - e[1]) > d);
       let mid = far(o.nodeSkip);
       if (mid.length < 3) mid = far(1);
       const run = [s, ...mid, e];
       if (c.a === c.b && run.length < 5) run.splice(1, 0, ...c.raw);
-      c.path = fitOpen(run, o, c.tan?.[0], c.tan?.[1]);
+      c.path = fitOpen(run, own, c.tan?.[0], c.tan?.[1]);
     }
   }
 }

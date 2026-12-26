@@ -26,7 +26,7 @@ function intersect(p, q) {
 }
 
 /** Finds sharp corners. Returns [{i, x, y}] with x,y at the meeting point of both sides. */
-export function findCorners(pts, closed, win, minAngle, keep = 0.62) {
+export function findCorners(pts, closed, win, minAngle, keep = 0.62, slack = 3) {
   const n = pts.length, at = (i) => pts[((i % n) + n) % n];
   if (n < 6) return [];
   const side = (i, dir, len) => {
@@ -68,7 +68,7 @@ export function findCorners(pts, closed, win, minAngle, keep = 0.62) {
     });
     if (near) continue;
     const X = intersect(c.A.p, c.A.q), p = pts[c.i];
-    const ok = X && hyp(X[0] - p[0], X[1] - p[1]) < 3;
+    const ok = X && hyp(X[0] - p[0], X[1] - p[1]) < slack;
     picked.push({ i: c.i, x: ok ? X[0] : p[0], y: ok ? X[1] : p[1] });
   }
   return picked.sort((a, b) => a.i - b.i);
@@ -212,7 +212,7 @@ export function smooth(pts, reach, closed) {
 
 /** Fits an open run of points: corners first, then the stretches between them. */
 export function fitOpen(pts, o, ta, tb) {
-  const cs = findCorners(pts, false, o.win, o.cornerAngle, o.keep);
+  const cs = findCorners(pts, false, o.win, o.cornerAngle, o.keep, o.slack);
   if (o.plan) {
     const at = [{ i: 0, x: pts[0][0], y: pts[0][1] }, ...cs, { i: pts.length - 1, x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] }];
     const runs = at.slice(1).map((e, k) => smooth([[at[k].x, at[k].y], ...pts.slice(at[k].i + 1, e.i), [e.x, e.y]], o.smooth));
@@ -230,7 +230,7 @@ export function fitOpen(pts, o, ta, tb) {
 }
 
 export function fitClosed(pts, o) {
-  const n = pts.length, cs = findCorners(pts, true, o.win, o.cornerAngle, o.keep);
+  const n = pts.length, cs = findCorners(pts, true, o.win, o.cornerAngle, o.keep, o.slack);
   if (!cs.length) {
     pts = smooth(pts, o.smooth, true);
     if (o.plan) {

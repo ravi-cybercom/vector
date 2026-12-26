@@ -1,6 +1,6 @@
 // Turns pixels into connected, single-colour regions.
 import { blendShare, detectPalette, exactPalette, flatMask, labDist, paletteMiss, toLab } from './color.js';
-import { inkShare, twoTone } from './ink.js';
+import { grain, guardThin, inkShare, joinThin, twoTone } from './ink.js';
 import { findStrokes, rims, widenFlat } from './strokes.js';
 import { surfaces, tints } from './surfaces.js';
 import { fineness, refine, shares } from './mix.js';
@@ -279,7 +279,7 @@ export function segment(image, opts = {}) {
     if (colors !== 'unlimited') palette ||= open ? guess : detectPalette(data, w, h, flat, colors);
   }
   const loose = !palette;
-  const minArea = opts.minArea ?? (loose || type === 'photo' ? detail.area : type === 'hard' ? 3 : noisy ? 5 : n0 > 200_000 ? 3 : 0.7);
+  const minArea = opts.minArea ?? (loose || type === 'photo' ? detail.area : opts.detail === 'low' ? 10 : opts.detail === 'high' ? (type === 'hard' ? 0.9 : noisy ? 2 : 0.4) : type === 'hard' ? 3 : noisy ? 5 : n0 > 200_000 ? 3 : 0.7);
   let labels, thin = {};
   if (loose) {
     const r = mergeRegions(data, w, h, detail.q);
@@ -504,12 +504,26 @@ function finish(mix, w, h, how, minArea, rest) {
   return { ...components(labels, w, h), labels, v1, l2, v2, width: w, height: h, scale, ...rest };
 }
 
+/** Orders a pair of colours as [paper, ink]: the darker one is the ink. */
+function darkOnLight(pair) {
+  const tone = ([r, g, b, a]) => ((0.3 * r + 0.59 * g + 0.11 * b) * a) / 255 + 255 - a;
+  return pair && (tone(pair[1]) < tone(pair[0]) ? pair : [pair[1], pair[0]]);
+}
+
 function lineArt(data, w, h, pair, type, opts) {
-  const hard = type === 'hard', clean = opts.denoise ?? 1, noisy = !hard && noise(data, w, h) > 0.03;
+  // A drawing in one dark colour is read as it is; in a coloured picture the lines have to be found first.
+  const plain = pair ? null : darkOnLight(twoTone(data, w, h)), both = pair || plain;
+  // Faint grain means nothing between two strong colours, and cleaning it would wear away thin lines.
+  const hard = type === 'hard' || (type === 'ink' && !!both && blendShare(data, w, h) < 0.06), clean = opts.denoise ?? 1, noisy = !hard && noise(data, w, h) > 0.03 && (!both || grain(inkShare(data, w, h, { pair: both }), w, h) > 0.03);
   if (noisy || clean > 1) for (let i = 0; i < clean; i++) data = denoise(data, w, h, 1 + i * 0.5);
-  const t = inkShare(data, w, h, { pair, hard, level: opts.inkLevel }), n = w * h, palette = pair || [[0, 0, 0, 0], [0, 0, 0, 255]];
+  const n = w * h, palette = pair || [[0, 0, 0, 0], [0, 0, 0, 255]];
+  let t = inkShare(data, w, h, { pair: both, level: pair ? 50 : opts.inkLevel });
+  if (!noisy) t = joinThin(t, w, h, hard);
+  if (hard) t = guardThin(t, w, h);
+  // Dots are part of a drawing, so only marks too small to be drawn on purpose go.
+  const speck = opts.detail === 'high' ? 0.4 : opts.detail === 'low' ? 8 : !both ? 3 : hard ? 2 : noisy ? 1.5 : 0.7;
   const how = hard ? { soft: 0.95 } : clean > 2 ? { soft: 0.7 } : noisy || clean > 1 ? { rounds: 4, calm: 1.6 } : {};
-  return finish({ a: new Int32Array(n), b: new Int32Array(n).fill(1), t }, w, h, how, opts.minArea ?? (!pair ? 8 : hard ? 3 : noisy ? 1.5 : n > 200_000 ? 2 : 0.7), { palette, type: type === 'auto' ? 'blended' : type, unlimited: false, rough: noisy || clean > 1 });
+  return finish({ a: new Int32Array(n), b: new Int32Array(n).fill(1), t }, w, h, how, opts.minArea ?? speck, { palette, type: type === 'auto' ? 'blended' : type, hard, unlimited: false, rough: noisy || clean > 1 });
 }
 
 /**
