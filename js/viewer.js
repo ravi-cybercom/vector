@@ -1,4 +1,5 @@
 // Zoomable canvas that shows the source image, the vector result, or both.
+import { calm, tracePath } from './draw.js';
 import { buildScene, pathData, regionAt } from './export/scene.js';
 
 export class Viewer {
@@ -17,6 +18,9 @@ export class Viewer {
   }
 
   setImage(bitmap, w, h) { this.image = bitmap; this.w = w; this.h = h; this.items = null; this.selected.clear(); this.fit(); }
+
+  /** Swaps in an edited picture of the same size without moving the view. */
+  replaceImage(bitmap) { this.image = bitmap; this.draw(); }
 
   setResult(result, options, edits) {
     this.result = result;
@@ -90,7 +94,12 @@ export class Viewer {
       const x0 = c(Math.min(a, x), this.w), y0 = c(Math.min(b, y), this.h);
       this.crop = { x: x0, y: y0, w: c(Math.max(a, x), this.w) - x0, h: c(Math.max(b, y), this.h) - y0 };
       this.draw();
-    } else if (this.stroke) { this.stroke.push(this.toImage(e)); this.draw(); }
+    } else if (this.stroke) {
+      // Shift keeps the line straight.
+      if (e.shiftKey) this.stroke.length = 1;
+      for (const q of (!e.shiftKey && e.getCoalescedEvents?.()) || []) this.stroke.push(this.toImage(q));
+      this.stroke.push(this.toImage(e)); this.draw();
+    }
     else if (this.dragSplit) this.setSplit((e.clientX - r.left) / this.cw);
     else if (this.moved && this.pan) { this.x += e.clientX - p[0]; this.y += e.clientY - p[1]; this.fitted = false; this.draw(); }
     this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -171,10 +180,16 @@ export class Viewer {
       }
     }
     if (this.brush && !this.cropping) {
-      view();
-      const at = this.cursorAt, s = this.stroke;
-      if (s) { c.lineCap = c.lineJoin = 'round'; c.lineWidth = this.brush.size; c.strokeStyle = this.brush.hex || '#ffffffcc'; c.beginPath(); c.moveTo(...s[0]); for (const q of s) c.lineTo(...q); if (s.length === 1) c.lineTo(s[0][0] + 0.01, s[0][1]); c.stroke(); }
-      if (at) { c.lineWidth = 1.5 / z; c.strokeStyle = '#d92f6b'; c.beginPath(); c.arc(at[0], at[1], this.brush.size / 2, 0, 7); c.stroke(); }
+      const at = this.cursorAt, s = this.stroke, was = dx;
+      for (const half of m === 'side' ? [0, 1] : [null]) {
+        c.save();
+        if (half !== null) { c.setTransform(d, 0, 0, d, 0, 0); c.beginPath(); c.rect((half * cw) / 2, 0, cw / 2, ch); c.clip(); dx = half ? cw / 4 : -cw / 4; }
+        view();
+        if (s) { c.lineCap = c.lineJoin = 'round'; c.lineWidth = this.brush.size; c.strokeStyle = this.brush.hex || '#ffffffcc'; tracePath(c, this.brush.calm ? calm(s, this.brush.size) : s); c.stroke(); }
+        if (at) for (const [wide, color] of [[3, '#fff'], [1.5, '#d92f6b']]) { c.lineWidth = wide / z; c.strokeStyle = color; c.beginPath(); c.arc(at[0], at[1], this.brush.size / 2, 0, 7); c.stroke(); }
+        c.restore();
+      }
+      dx = was;
     }
     if (this.showSpots && this.result && !this.cropping) {
       c.setTransform(d, 0, 0, d, 0, 0); c.lineWidth = 2; c.strokeStyle = '#d92f6b';

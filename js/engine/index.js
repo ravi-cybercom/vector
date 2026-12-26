@@ -69,7 +69,7 @@ export function trace(base, opts = {}) {
     width: seg.size?.[0] ?? seg.width * k, height: seg.size?.[1] ?? seg.height * k,
     palette: seg.palette.map((c, i) => ({ hex: toHex(c), alpha: c[3] < 8 ? 0 : c[3] / 255, ...(seg.grads?.[i] && { grad: shade(seg.grads[i]) }) })),
     regions: list, chains, corners,
-    background: findBackground(seg), type: seg.type, unlimited: seg.unlimited, weak: seg.type === 'photo' ? [] : weakSpots(seg),
+    background: findBackground(seg), type: seg.type, traits: seg.traits, unlimited: seg.unlimited, weak: seg.type === 'photo' ? [] : weakSpots(seg),
     stats: {
       shapes: chains.filter((c) => c.path.prim).length,
       symmetric: chains.filter((c) => c.path.symmetric).length,

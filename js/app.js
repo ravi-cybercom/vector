@@ -1,4 +1,5 @@
 import { Viewer } from './viewer.js';
+import { calm, drawStrokes, paperOf } from './draw.js';
 import { DEFAULTS } from './export/scene.js';
 import { Tracer } from './tracer.js';
 import { zip } from './zip.js';
@@ -19,7 +20,7 @@ const EXPORTS = {
   cut: { drawStyle: 'edges', stacking: 'cutouts', groupBy: 'none', gapFill: false, strokeOverride: true, strokeColor: '#ff0000', strokeWidth: 0.1 },
 };
 const noEdits = () => ({ palette: {}, alpha: {}, regions: [], merges: [], retouch: [], corners: {}, bg: 'keep' });
-const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, segment: { type: 'auto', detail: prefs.detail, colors: 0, denoise: 1, minArea: null, palette: null, inkLevel: 50, gradients: true }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
+const fresh = () => ({ type: 'auto', mode: 'auto', crop: null, drawing: [], segment: { type: 'auto', detail: prefs.detail, colors: 0, denoise: 1, minArea: null, palette: null, inkLevel: 50, gradients: true }, trace: { tolerance: 0.3, shapes: true, symmetry: true, cornerAngle: 48, cornerRadius: 0 }, edits: noEdits() });
 
 let source = null; // { bitmap, width, height, name }
 let work = null; // the cropped, size-limited image being traced
@@ -47,8 +48,9 @@ function pixels(bitmap, sx, sy, sw, sh) {
   const x = c.getContext('2d', { willReadFrequently: true });
   x.imageSmoothingQuality = 'high';
   x.drawImage(bitmap, sx, sy, sw, sh, 0, 0, w, h);
-  return { canvas: c, image: { data: x.getImageData(0, 0, w, h).data, width: w, height: h }, scaled: k < 1 };
+  return { canvas: c, image: imageOf(c), scaled: k < 1 };
 }
+const imageOf = (c) => ({ data: c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data, width: c.width, height: c.height });
 
 // ---- Opening images -----------------------------------------------------
 async function open(blob, name) {
@@ -56,7 +58,7 @@ async function open(blob, name) {
   let bitmap;
   try { bitmap = await createImageBitmap(blob); } catch { return toast('That file could not be read as an image. Use a PNG, JPG, GIF, BMP or WebP file.'); }
   source = { bitmap, width: bitmap.width, height: bitmap.height, name: name.replace(/\.[^.]+$/, '') || 'image' };
-  st = fresh(); past = []; future = []; result = null;
+  st = fresh(); penSet = false; pen = 'pen'; judged.clear(); past = []; future = []; result = null;
   $('#landing').hidden = true; $('.site-nav').hidden = true; $('#editor').hidden = false; $('.edit-nav').hidden = false;
   document.body.classList.add('editing');
   $('#fileName').textContent = name;
@@ -71,8 +73,28 @@ function loadWork() {
   const c = st.crop || { x: 0, y: 0, w: source.width, h: source.height };
   work = pixels(source.bitmap, c.x, c.y, c.w, c.h);
   work.key = JSON.stringify(st.crop);
+  work.base = work.canvas; work.at = { x: c.x, y: c.y, k: work.image.width / c.w }; work.drawing = [];
+  work.paper = paperOf(work.image);
   result = null;
+  redraw();
   view.setImage(work.canvas, work.image.width, work.image.height);
+}
+/** Puts the pencil and eraser strokes on the picture. Returns false when they are there already. */
+function redraw() {
+  const a = st.drawing, b = work.drawing;
+  if (a.length === b.length && a.every((op, i) => op === b[i])) return false;
+  // Added strokes go on top of what is there; anything else starts over from the opened picture.
+  const more = a.length > b.length && b.every((op, i) => op === a[i]) && !a.slice(b.length).some((op) => op.k === 'restore');
+  work.canvas = drawStrokes(more ? work.canvas : work.base, more ? a.slice(b.length) : a, work.at);
+  work.image = imageOf(work.canvas); work.drawing = [...a];
+  return true;
+}
+/** The whole opened picture with its strokes, for choosing a crop. */
+function fullPicture() {
+  if (!st.drawing.length) return source.bitmap;
+  const c = document.createElement('canvas');
+  c.width = source.width; c.height = source.height; c.getContext('2d').drawImage(source.bitmap, 0, 0);
+  return drawStrokes(c, st.drawing, { x: 0, y: 0, k: 1 });
 }
 function close() {
   if (view.cropping) endCrop();
@@ -104,20 +126,38 @@ for (const [file, label, fit] of SAMPLES) {
 const engineOpts = (s) => { const o = { ...s }; if (o.minArea === null) delete o.minArea; if (!o.palette?.length) delete o.palette; return o; };
 
 // ---- Tracing and history ------------------------------------------------
+const judged = new Map(); // what earlier traces found, by crop and settings
 async function retrace() {
-  if (work.key !== JSON.stringify(st.crop)) loadWork();
+  if (work.key !== JSON.stringify(st.crop)) loadWork(); else if (redraw()) view.replaceImage(work.canvas);
   $('#busy').hidden = false; $('#download').disabled = $('#copy').disabled = true;
   const t0 = performance.now();
   try {
-    const r = await tracer.run(work.image, engineOpts(st.segment), { ...st.trace, corners: st.edits.corners, merges: st.edits.merges, retouch: st.edits.retouch });
+    // After drawing, the picture as a whole is still treated as it was before.
+    const key = `${work.key} ${prefs.max} ${JSON.stringify(st.segment)}`, like = st.drawing.length ? judged.get(key) : undefined;
+    const r = await tracer.run(work.image, engineOpts(like ? { ...st.segment, like } : st.segment), { ...st.trace, corners: st.edits.corners, merges: st.edits.merges, retouch: st.edits.retouch });
     if (!r) return;
     result = r; result.ms = performance.now() - t0;
+    if (!judged.has(key)) judged.set(key, r.traits);
+    keepColors();
     $('#busy').hidden = true;
     refresh();
   } catch (e) {
     $('#busy').hidden = true;
     toast(`This image could not be traced (${e.message}). Try cropping it or using fewer colours.`);
   }
+}
+
+/** Strokes can change the order of the colours, so colour changes are moved to where their colour is now. */
+function keepColors() {
+  const was = st.colors;
+  if (!was) return;
+  delete st.colors;
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), moved = (map) => Object.fromEntries(Object.entries(map).flatMap(([i, v]) => {
+    let best = -1, bd = 24;
+    if (was[i]) result.palette.forEach((c, j) => { const d = Math.hypot(...rgb(c.hex).map((q, n) => q - rgb(was[i].hex)[n]), (c.alpha - was[i].alpha) * 255); if (d < bd) { bd = d; best = j; } });
+    return best < 0 ? [] : [[best, v]];
+  }));
+  st.edits.palette = moved(st.edits.palette); st.edits.alpha = moved(st.edits.alpha);
 }
 
 /** Background removal is stored as a choice and turned into hidden shapes or colours here. */
@@ -139,23 +179,23 @@ function refresh() {
   drawPalette(); shapeButtons(); sizeNote(); describe();
 }
 
-const snap = () => structuredClone(st);
+const snap = () => { const { drawing, ...rest } = st; return { ...structuredClone(rest), drawing: [...drawing] }; }; // Strokes never change, so steps share them.
 let grouping = null;
 /** Changes the state with an undo step. Quick repeats with the same tag count as one step. */
-function change(fn, { tag = null, trace = true } = {}) {
+function change(fn, { tag = null, trace = true, wait } = {}) {
   if (!tag || grouping !== tag) past.push(snap());
   grouping = tag;
   clearTimeout(change.t); change.t = setTimeout(() => { grouping = null; }, 900);
   future = [];
   fn(st);
   sync();
-  if (trace) { clearTimeout(change.r); change.r = setTimeout(retrace, tag ? 140 : 0); } else refresh();
+  if (trace) { clearTimeout(change.r); change.r = setTimeout(retrace, wait ?? (tag ? 140 : 0)); } else refresh();
 }
 function step(from, to) {
   if (!from.length || view.cropping) return;
   to.push(snap()); st = from.pop(); grouping = null;
   view.selected.clear(); view.corner = null;
-  sync(); retrace();
+  clearTimeout(change.r); sync(); retrace();
 }
 $('#undo').onclick = () => step(past, future);
 $('#redo').onclick = () => step(future, past);
@@ -165,13 +205,16 @@ addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? step(future, past) : step(past, future); }
   else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); step(future, past); }
   else if (e.ctrlKey || e.metaKey || e.altKey) return;
+  else if (k === ' ') { if (view.brush && e.target.tagName !== 'BUTTON') { e.preventDefault(); view.held = true; } }
+  else if (tab === 'draw' && (k === 'b' || k === 'e')) setPen(k === 'b' ? 'pen' : 'erase');
+  else if (tab === 'draw' && (k === '[' || k === ']')) { const s = $('#penSize'); s.value = +s.value + (k === ']' ? 1 : -1) * (+s.value < 10 ? 1 : 4); s.oninput(); }
   else if (k === 'o') { view.flip = true; view.draw(); }
   else if (k === '+' || k === '=') view.zoomAt(1.3); else if (k === '-') view.zoomAt(1 / 1.3); else if (k === '0') view.fit();
   else if (k === 'escape') { if (view.cropping) endCrop(); else { view.selected.clear(); view.draw(); shapeButtons(); } }
   else if ((k === 'delete' || k === 'backspace') && view.selected.size) { e.preventDefault(); $('#shapeRemove').click(); }
 });
 
-addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'o') { view.flip = false; view.draw(); } });
+addEventListener('keyup', (e) => { if (e.key === ' ') view.held = false; if (e.key.toLowerCase() === 'o') { view.flip = false; view.draw(); } });
 
 // ---- Controls -----------------------------------------------------------
 const LABEL = {
@@ -185,7 +228,7 @@ function sync() {
   if (st.mode === 'count') { $('#count').value = st.segment.colors; $('#countRow output').textContent = st.segment.colors; }
   if (st.mode === 'mine') drawMine();
   for (const i of $$('[data-seg]')) { const k = i.dataset.seg, v = st.segment[k]; if (i.type === 'checkbox') { i.checked = v; continue; } i.value = v ?? 0; i.previousElementSibling.textContent = LABEL[k](v); }
-  $('#retouchClear').disabled = !st.edits.retouch.length;
+  $('#retouchClear').disabled = !st.edits.retouch.length; $('#drawClear').disabled = !st.drawing.length;
   for (const i of $$('[data-trace]')) { const k = i.dataset.trace; if (i.type === 'checkbox') i.checked = st.trace[k]; else { i.value = st.trace[k]; i.previousElementSibling.textContent = LABEL[k](st.trace[k]); } }
   $(`[name=bg][value=${st.edits.bg}]`).checked = true;
   $('#undo').disabled = !past.length; $('#redo').disabled = !future.length;
@@ -329,7 +372,7 @@ function setTab(name) {
   view.mark = null; view.showSpots = name === 'retouch'; view.showCorners = name === 'corners'; view.cursor = name === 'shapes' || name === 'corners' ? 'pointer' : null;
   if (name !== 'shapes') { view.selected.clear(); shapeButtons(); }
   if (name === 'retouch' && view.mode !== 'segments') setView('segments'); else if (name !== 'retouch' && view.mode === 'segments') setView('vector');
-  setTool(tool);
+  if (name === 'draw') openDraw(); else setTool(tool);
   if ((name === 'shapes' || name === 'corners') && view.mode === 'source') setView('vector');
   view.draw();
 }
@@ -346,8 +389,8 @@ $('#zoomIn').onclick = () => view.zoomAt(1.4); $('#zoomOut').onclick = () => vie
 
 // Crop
 $('#crop').onclick = () => {
-  if (st.crop) { view.setImage(source.bitmap, source.width, source.height); }
-  else if (work.scaled) view.setImage(source.bitmap, source.width, source.height);
+  if (st.crop) { view.setImage(fullPicture(), source.width, source.height); }
+  else if (work.scaled) view.setImage(fullPicture(), source.width, source.height);
   view.cropping = true; view.crop = null; $('#cropBar').hidden = false; view.fit();
 };
 function endCrop() { view.cropping = false; view.crop = null; $('#cropBar').hidden = true; if (view.w !== work.image.width || view.h !== work.image.height) { view.setImage(work.canvas, work.image.width, work.image.height); refresh(); } view.draw(); if (!result) retrace(); }
@@ -388,6 +431,7 @@ for (const r of $$('[name=bg]')) r.onchange = () => change((s) => { s.edits.bg =
 function pick([x, y], e) {
   if (!result) return;
   if (picking) { if (x >= 0 && y >= 0 && x < view.w && y < view.h) { const h = sourceColor(x, y); setPicking(false); setView('vector'); addMine(h); } return; }
+  if (tab === 'draw') return pickPen(x, y);
   if (tab === 'retouch') return useTool(x, y);
   if (tab === 'corners') {
     let best = null, bd = 14 / view.zoom;
@@ -442,7 +486,7 @@ for (const b of $$('#tools2 button')) b.onclick = () => setTool(b.dataset.tool);
 $('#brushSize').oninput = (e) => { e.target.previousElementSibling.textContent = `${e.target.value} px`; setTool(tool); };
 $('#brushColor').oninput = () => { $('#brushClear').checked = false; setTool(tool); }; $('#brushClear').onchange = () => setTool(tool);
 const retouchWith = (op) => { if (st.edits.retouch.length >= 1000) return toast('That is 1,000 retouches. Download the file and continue in a vector editor.'); view.mark = null; change((s) => { s.edits.retouch.push(op); }); };
-view.onStroke = (pts) => retouchWith({ k: 'paint', hex: ink(), size: +$('#brushSize').value, pts: pts.map((p) => p.map((v) => +v.toFixed(2))) });
+view.onStroke = (pts) => tab === 'draw' ? drawWith(pts) : retouchWith({ k: 'paint', hex: ink(), size: +$('#brushSize').value, pts: pts.map((p) => p.map((v) => +v.toFixed(2))) });
 function useTool(x, y) {
   const id = view.regionAt(x, y);
   if (id < 0) return;
@@ -451,6 +495,52 @@ function useTool(x, y) {
 }
 $('#weakNext').onclick = () => { weak = (weak + 1) % result.weak.length; view.goTo(...result.weak[weak]); $('#weakNext').textContent = `Show next (${weak + 1} of ${result.weak.length})`; };
 $('#retouchClear').onclick = () => change((s) => { s.edits.retouch = []; });
+
+// ---- Drawing on the picture ---------------------------------------------
+let pen = 'pen', penSet = false;
+const PEN = { pen: 'Draw on the image. Hold Shift for a straight line.', erase: 'Rub over what should go. It leaves the background behind.', restore: 'Rub over an edited place to bring the opened image back.', pick: 'Click the image to use its colour for the pencil.' };
+const eraseTo = () => ({ paper: work.paper, clear: null, white: '#ffffff' })[$('#eraseTo').value];
+function openDraw() {
+  if (!penSet && result) {
+    // Start with the darkest colour of the picture, which is usually its line colour.
+    const dark = (h) => [1, 3, 5].reduce((s, i, n) => s + parseInt(h.slice(i, i + 2), 16) * [0.3, 0.59, 0.11][n], 0);
+    if (st.type !== 'ink') $('#penColor').value = hexes().sort((a, b) => dark(a) - dark(b))[0] ?? '#000000';
+    penSet = true;
+  }
+  if (view.mode === 'vector') setView($('.stage').clientWidth > 760 ? 'side' : 'source');
+  setPen(pen);
+}
+function setPen(t) {
+  pen = t;
+  for (const b of $$('#pens button')) { const on = b.dataset.pen === t; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; }
+  $('#penHint').textContent = PEN[t]; $('#penColorRow').hidden = $('#calmRow').hidden = t !== 'pen'; $('#eraseRow').hidden = t !== 'erase'; $('#penSizeRow').hidden = t === 'pick';
+  $('#penSizeRow output').textContent = `${$('#penSize').value} px`;
+  view.brush = tab === 'draw' && t !== 'pick' && work ? { size: +$('#penSize').value, hex: t === 'pen' ? $('#penColor').value : t === 'erase' ? eraseTo() : null, calm: t === 'pen' && $('#calm').checked } : null;
+  view.cursor = 'crosshair';
+  view.draw();
+}
+for (const b of $$('#pens button')) {
+  b.onclick = () => setPen(b.dataset.pen);
+  b.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; const all = $$('#pens button'), n = all[(all.indexOf(b) + d + all.length) % all.length]; n.focus(); n.click(); };
+}
+$('#penSize').oninput = $('#penColor').oninput = $('#calm').onchange = $('#eraseTo').onchange = () => setPen(pen);
+function drawWith(pts) {
+  if (st.drawing.length >= 2000) return toast('That is 2,000 strokes. Download the file and continue in a vector editor.');
+  const { x, y, k } = work.at, size = +$('#penSize').value, reach = size / 2;
+  if (!pts.some(([a, b]) => a > -reach && b > -reach && a < view.w + reach && b < view.h + reach)) return;
+  const smooth = view.brush.calm ? calm(pts, size) : pts;
+  const op = { k: pen, hex: pen === 'pen' ? $('#penColor').value : pen === 'erase' ? eraseTo() : null, size: size / k, hard: (result?.type ?? st.segment.type) === 'hard', pts: smooth.map(([a, b]) => [+(a / k + x).toFixed(2), +(b / k + y).toFixed(2)]) };
+  // Wait a moment for the next stroke before tracing again.
+  change((s) => { if (result) s.colors ??= result.palette.map(({ hex, alpha }) => ({ hex, alpha })); s.drawing.push(op); }, { wait: 500 });
+  redraw(); view.replaceImage(work.canvas);
+}
+function pickPen(x, y) {
+  if (pen !== 'pick' || x < 0 || y < 0 || x >= view.w || y >= view.h) return;
+  const px = work.canvas.getContext('2d').getImageData(Math.floor(x), Math.floor(y), 1, 1).data, c = result && !result.unlimited && result.palette[result.regions.find((r) => r.id === view.regionAt(x, y))?.color];
+  if (px[3] < 128) return toast('That place is see-through. Click a coloured place.');
+  $('#penColor').value = c?.alpha ? c.hex : hexOf([...px].slice(0, 3)); setPen('pen');
+}
+$('#drawClear').onclick = () => change((s) => { s.drawing = []; });
 
 // ---- Several images -----------------------------------------------------
 let batch = null;

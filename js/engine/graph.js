@@ -164,7 +164,8 @@ export function fitGraph(g, seg, opts) {
     nodeSkip: fine ? 0.9 * scale : 1.4 * scale + 0.4, skip: 0.6 * scale, plan: !photo, keep: 0.76, smooth: (hard ? (seg.few ? 4 : 9) : photo ? 0 : fine ? 0.7 : 2.5) * scale,
   };
   // Sharpened or reduced art has pixel steps left in its borders. They are evened out, and only clear corners count.
-  const steps = fine && wobble(g.chains, scale) > 0.072;
+  const steps = fine && (seg.like?.steps ?? wobble(g.chains, scale) > 0.072);
+  if (seg.traits && fine) seg.traits.steps = steps;
   const close = { tol: base * 0.5 * scale, win: 3 * scale, smooth: 0, reach: 1.5 * scale, cornerAngle: Math.max(o.cornerAngle, 1.08), skip: 0.3 * scale, slack: 0.25 * scale };
   if (steps) Object.assign(o, close);
   // Beside a junction three colours blend, which misplaces points: those are skipped.

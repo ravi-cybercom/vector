@@ -71,6 +71,7 @@
       <div><dt>Crop</dt><dd>Trace only the part you want.</dd></div>
       <div><dt>Colours</dt><dd>Automatic, unlimited, a fixed number, or your own palette. Change or hide any colour.</dd></div>
       <div><dt>Background</dt><dd>Remove it around the subject, or everywhere that colour appears.</dd></div>
+      <div><dt>Draw</dt><dd>Add details with a pencil or rub things out, and the vector follows.</dd></div>
       <div><dt>Shapes</dt><dd>Click shapes to recolour, remove or merge them.</dd></div>
       <div><dt>Retouch</dt><dd>Paint on the colour map to join broken lines, split shapes or clear leftovers.</dd></div>
       <div><dt>Corners</dt><dd>Keep corners sharp, round all of them, or choose one by one.</dd></div>
@@ -109,7 +110,7 @@
   </section>
   <aside>
     <div class="tabs" role="tablist" aria-label="Tools">
-      <button role="tab" id="t-trace" aria-controls="p-trace" aria-selected="true">Trace</button><button role="tab" id="t-colors" aria-controls="p-colors" aria-selected="false" tabindex="-1">Colours</button><button role="tab" id="t-shapes" aria-controls="p-shapes" aria-selected="false" tabindex="-1">Shapes</button><button role="tab" id="t-retouch" aria-controls="p-retouch" aria-selected="false" tabindex="-1">Retouch</button><button role="tab" id="t-corners" aria-controls="p-corners" aria-selected="false" tabindex="-1">Corners</button><button role="tab" id="t-export" aria-controls="p-export" aria-selected="false" tabindex="-1">Export</button>
+      <button role="tab" id="t-trace" aria-controls="p-trace" aria-selected="true">Trace</button><button role="tab" id="t-draw" aria-controls="p-draw" aria-selected="false" tabindex="-1">Draw</button><button role="tab" id="t-colors" aria-controls="p-colors" aria-selected="false" tabindex="-1">Colours</button><button role="tab" id="t-shapes" aria-controls="p-shapes" aria-selected="false" tabindex="-1">Shapes</button><button role="tab" id="t-retouch" aria-controls="p-retouch" aria-selected="false" tabindex="-1">Retouch</button><button role="tab" id="t-corners" aria-controls="p-corners" aria-selected="false" tabindex="-1">Corners</button><button role="tab" id="t-export" aria-controls="p-export" aria-selected="false" tabindex="-1">Export</button>
     </div>
     <div class="panels">
       <div role="tabpanel" id="p-trace" aria-labelledby="t-trace">
@@ -129,6 +130,18 @@
         <label class="check"><input type="checkbox" data-trace="shapes"> Recognise circles, rectangles and stars</label>
         <label class="check"><input type="checkbox" data-trace="symmetry"> Make mirrored shapes match exactly</label>
         <div class="btns"><button class="btn" id="crop">Crop image</button><button class="btn quiet" id="uncrop" hidden>Undo crop</button></div>
+      </div>
+      <div role="tabpanel" id="p-draw" aria-labelledby="t-draw" hidden>
+        <p class="hint">Add missing details or rub things out. The vector is traced again from the edited picture.</p>
+        <div class="seg tools-seg" role="radiogroup" aria-label="Drawing tool" id="pens"><button role="radio" data-pen="pen" aria-checked="true">Pencil</button><button role="radio" data-pen="erase" aria-checked="false">Eraser</button><button role="radio" data-pen="restore" aria-checked="false">Restore</button><button role="radio" data-pen="pick" aria-checked="false">Pick</button></div>
+        <p class="hint" id="penHint"></p>
+        <label class="slide" id="penSizeRow">Size<output>3 px</output><input type="range" id="penSize" min="1" max="80" step="1" value="3"></label>
+        <label class="row" id="penColorRow">Colour<input type="color" id="penColor" value="#000000"></label>
+        <label class="check" id="calmRow"><input type="checkbox" id="calm" checked> Smooth out shaky lines</label>
+        <label class="row" id="eraseRow" hidden>Erase to<select id="eraseTo"><option value="paper">Background colour</option><option value="clear">See-through</option><option value="white">White</option></select></label>
+        <div class="btns"><button class="btn quiet" id="drawClear" disabled>Remove all drawing</button></div>
+        <p class="hint">Scroll to zoom. Hold Space and drag to move the image.</p>
+        <p class="hint">Keys: B pencil, E eraser, [ and ] size, Ctrl+Z undo.</p>
       </div>
       <div role="tabpanel" id="p-colors" aria-labelledby="t-colors" hidden>
         <fieldset id="bg"><legend>Background</legend><label><input type="radio" name="bg" value="keep" checked> Keep</label><label><input type="radio" name="bg" value="around"> Remove around the subject</label><label><input type="radio" name="bg" value="all"> Remove that colour everywhere</label></fieldset>

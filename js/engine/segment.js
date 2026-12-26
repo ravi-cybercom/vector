@@ -1,6 +1,6 @@
 // Turns pixels into connected, single-colour regions.
 import { blendShare, detectPalette, exactPalette, flatMask, labDist, paletteMiss, toLab } from './color.js';
-import { grain, guardThin, inkShare, joinThin, twoTone } from './ink.js';
+import { grain, guardThin, inkShare, joinThin, stepped, twoTone } from './ink.js';
 import { findStrokes, rims, widenFlat } from './strokes.js';
 import { surfaces, tints } from './surfaces.js';
 import { fineness, refine, shares } from './mix.js';
@@ -234,34 +234,41 @@ export function flattenLight(src, w, h) {
  *   detail: low | medium | high; denoise: 0-3; minArea: smallest region in image pixels
  */
 export function segment(image, opts = {}) {
+  // What is judged about the picture as a whole can be handed over from an earlier trace (`like`),
+  // so that a pencil stroke in one place does not change how the rest is drawn.
+  const traits = {}, judge = (name, find) => (traits[name] = opts.like?.[name] ?? find());
+  return { ...separate(image, opts, judge), traits, like: opts.like };
+}
+
+function separate(image, opts, judge) {
   let { data, width: w, height: h } = image;
   const n0 = w * h;
   if (opts.flatten) data = flattenLight(data, w, h);
   if (opts.type !== 'hard' && opts.type !== 'photo') {
-    const soft = softness(data, w, h);
+    const soft = judge('soft', () => softness(data, w, h));
     // An enlarged picture holds no more than a smaller one, which is sharper and quicker to read.
     const by = Math.min(4, Math.round(soft / 0.5), Math.floor(Math.sqrt(n0 / 60_000)));
-    if (soft > 0.85 && by > 1) return enlarged(segment(shrink(data, w, h, by), { ...opts, flatten: false, ...(opts.minArea != null && { minArea: opts.minArea / (by * by) }) }), by, w, h);
-    if (soft > 0.85 && noise(data, w, h) < 0.06) data = sharpen(data, w, h, Math.min(2.2, Math.sqrt(soft * soft - 0.16)));
+    if (soft > 0.85 && by > 1) return enlarged(separate(shrink(data, w, h, by), { ...opts, flatten: false, ...(opts.minArea != null && { minArea: opts.minArea / (by * by) }) }, (name, find) => judge(`small ${name}`, find)), by, w, h);
+    if (soft > 0.85 && judge('grain', () => noise(data, w, h)) < 0.06) data = sharpen(data, w, h, Math.min(2.2, Math.sqrt(soft * soft - 0.16)));
   }
   let type = opts.type || 'auto', palette = opts.palette?.length ? opts.palette.map((c) => (c.length > 3 ? c : [...c, 255])) : null;
   const detail = DETAIL[opts.detail] || DETAIL.medium;
   let few = false;
   if (type === 'auto') {
-    const mixed = blendShare(data, w, h);
+    const mixed = judge('mixed', () => blendShare(data, w, h));
     // A handful of exact colours: the few blends on its edges were snapped to colours that mean nothing there.
     few = mixed >= 0.06 && mixed < 0.35 && !!exactPalette(data, n0, 12);
     if (few || (mixed < 0.06 && exactPalette(data, n0))) type = 'hard';
   }
   const only = type === 'ink', two = !palette && (!opts.colors || opts.colors === 2) && type !== 'photo';
   const pair = only ? null : palette?.length === 2 ? palette : two ? twoTone(data, w, h) || (opts.colors === 2 && detectPalette(data, w, h, flatMask(data, w, h), 2)) : null;
-  if (only || pair?.length === 2) return lineArt(data, w, h, pair, type, opts);
+  if (only || pair?.length === 2) return lineArt(data, w, h, pair, type, opts, judge);
   let colors = opts.colors || 0, flat;
-  const uneven = type === 'hard' ? 0 : noise(data, w, h), noisy = uneven > 0.03;
+  const uneven = type === 'hard' ? 0 : judge('uneven', () => noise(data, w, h)), noisy = uneven > 0.03;
 
   if ((type === 'auto' || type === 'blended') && !palette && (!colors || colors === 'unlimited') && opts.gradients !== false && uneven < 0.1) {
     const s = surfaces(data, w, h);
-    if (s && s.shaded > n0 * 0.004 && s.share > 0.6) return shadedArt(data, w, h, s, detail, opts);
+    if (s && judge('shaded', () => s.shaded > n0 * 0.004 && s.share > 0.6)) return shadedArt(data, w, h, s, detail, opts);
   }
   if (type === 'hard') {
     palette ||= (!colors && exactPalette(data, n0)) || detectPalette(data, w, h, new Uint8Array(n0).fill(1), colors === 'unlimited' ? 0 : colors);
@@ -272,8 +279,8 @@ export function segment(image, opts = {}) {
     const open = !palette && !colors;
     const guess = open || type === 'auto' ? detectPalette(data, w, h, flat) : null;
     if (guess) {
-      const miss = paletteMiss(data, n0, flat, guess);
-      if (type === 'auto') type = miss > 0.45 || (flat.reduce((a, b) => a + b, 0) < n0 * 0.72 && miss > 0.15) ? 'photo' : 'blended';
+      const miss = judge('miss', () => paletteMiss(data, n0, flat, guess));
+      if (type === 'auto') type = miss > 0.45 || (judge('even', () => flat.reduce((a, b) => a + b, 0) / n0) < 0.72 && miss > 0.15) ? 'photo' : 'blended';
       if (open && (type === 'photo' || miss > 0.15)) colors = 'unlimited';
     }
     if (colors !== 'unlimited') palette ||= open ? guess : detectPalette(data, w, h, flat, colors);
@@ -510,15 +517,15 @@ function darkOnLight(pair) {
   return pair && (tone(pair[1]) < tone(pair[0]) ? pair : [pair[1], pair[0]]);
 }
 
-function lineArt(data, w, h, pair, type, opts) {
+function lineArt(data, w, h, pair, type, opts, judge) {
   // A drawing in one dark colour is read as it is; in a coloured picture the lines have to be found first.
   const plain = pair ? null : darkOnLight(twoTone(data, w, h)), both = pair || plain;
   // Faint grain means nothing between two strong colours, and cleaning it would wear away thin lines.
-  const hard = type === 'hard' || (type === 'ink' && !!both && blendShare(data, w, h) < 0.06), clean = opts.denoise ?? 1, noisy = !hard && noise(data, w, h) > 0.03 && (!both || grain(inkShare(data, w, h, { pair: both }), w, h) > 0.03);
+  const hard = type === 'hard' || (type === 'ink' && !!both && judge('mixed', () => blendShare(data, w, h)) < 0.06), clean = opts.denoise ?? 1, noisy = !hard && judge(both ? 'inkNoisy' : 'noisy', () => noise(data, w, h) > 0.03 && (!both || grain(inkShare(data, w, h, { pair: both }), w, h) > 0.03));
   if (noisy || clean > 1) for (let i = 0; i < clean; i++) data = denoise(data, w, h, 1 + i * 0.5);
   const n = w * h, palette = pair || [[0, 0, 0, 0], [0, 0, 0, 255]];
   let t = inkShare(data, w, h, { pair: both, level: pair ? 50 : opts.inkLevel });
-  if (!noisy) t = joinThin(t, w, h, hard);
+  if (!noisy) t = joinThin(t, w, h, !hard && judge('stepped', () => stepped(t, w, h)));
   if (hard) t = guardThin(t, w, h);
   // Dots are part of a drawing, so only marks too small to be drawn on purpose go.
   const speck = opts.detail === 'high' ? 0.4 : opts.detail === 'low' ? 8 : !both ? 3 : hard ? 2 : noisy ? 1.5 : 0.7;

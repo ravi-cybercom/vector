@@ -57,7 +57,7 @@ export function grain(t, w, h) {
 }
 
 /** Are there full pixels that touch only at a corner? Properly blended art never has them; sharpened or reduced art does. */
-function stepped(t, w, h) {
+export function stepped(t, w, h) {
   let all = 0, hard = 0;
   for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
     const i = y * w + x;
@@ -94,7 +94,7 @@ function roundDots(t, w, h) {
  * in places, which would cut it into dashes; faint ridges that continue a clear line are raised.
  * The same is done for the hairline gaps between two lines.
  */
-export function joinThin(src, w, h, hard = false) {
+export function joinThin(src, w, h, corners) {
   const out = src.slice(), n = w * h, dot = roundDots(src, w, h);
   for (const sign of [1, -1]) {
     const v = (i) => (sign > 0 ? src[i] : 1 - src[i]), low = sign > 0 ? 0.15 : 0.28, ridge = new Uint8Array(n), stack = [];
@@ -127,7 +127,7 @@ export function joinThin(src, w, h, hard = false) {
       if (far || (list.length && run.length > 3)) for (const i of run) out[i] = sign > 0 ? Math.max(out[i], 0.62) : Math.min(out[i], 0.38);
     }
   }
-  if (hard || !stepped(src, w, h)) return out;
+  if (!corners) return out;
   // Pixels of a slanted hairline touch only at their corners: fill each such corner until the line holds.
   const now = out.slice();
   for (let y = 2; y < h - 3; y++) for (let x = 2; x < w - 3; x++) {

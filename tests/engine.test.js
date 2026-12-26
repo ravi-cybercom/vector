@@ -208,3 +208,12 @@ test('a slanted hairline with pixel steps and faint spots stays one line', () =>
   const r = vectorize({ data, width: w, height: h }, { type: 'ink' });
   assert.equal(inked(r), 2);
 });
+
+test('a later stroke keeps what was judged about the whole picture', () => {
+  const a = dotted(), first = vectorize(a, { type: 'ink' }), b = { ...a, data: a.data.slice() };
+  for (let y = 0; y < 62; y++) for (let x = 100; x < 160; x++) b.data[(y * 160 + x) * 4 + 3] = 0; // rubbed out
+  const r = vectorize(b, { type: 'ink', like: first.traits });
+  assert.deepEqual(r.traits, first.traits);
+  const left = (t) => t.regions.filter((g) => t.palette[g.color].alpha > 0).map((g) => t.chains[g.outer[0] >> 1].path).filter((p) => p.x < 90 && p.y < 60).map((p) => [p.x, p.y]).sort();
+  assert.deepEqual(left(r), left(first));
+});
